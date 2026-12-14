@@ -1,4 +1,5 @@
 From LTLTab Require Import utils nnf closure seqt semantics ptree proper size traverse.
+From LTLTab Require Import au_choice.
 From Stdlib Require Import List String Program.Wf.
 Import ListNotations.
 Set Implicit Arguments.
@@ -257,3 +258,9 @@ Lemma execute_rule_with_paths_preserves_result : forall LP s Hwf r answers resul
 Proof.
   intros LP s Hwf r answers result H. unfold execute_rule_with_paths. now rewrite H.
 Qed.
+
+(** The experimental total interface has the explicit logical dependency
+    au_choice.ctl_dependent_choice. The pre-choice interface above remains
+    available and retains pending rather than silently assuming closure. *)
+Definition execute_rule_dc := @execute_rule_with_paths au_dc_paths.
+Definition execute_initial_rule_dc := @execute_initial_rule_with_paths au_dc_paths.

@@ -36,3 +36,41 @@ single-child/loop interfaces. The DC experiment must replace this driver.
 - The future `experiment/au-finite` must start from `baseline/au-before-choice`,
   not from the DC branch.
 - Commit verified milestones separately and audit their assumptions.
+
+## DC milestone 1: marked closure and total rule composition
+
+Baseline commit: `8d78b3d` (unchanged branch `baseline/au-before-choice`).
+
+The new module `au_choice.v` contains exactly one explicit axiom:
+
+```coq
+Axiom ctl_dependent_choice :
+  forall A : Type, FunctionalDependentChoice_on A.
+```
+
+The standard-library definition expands to:
+
+```coq
+forall (R : A -> A -> Prop),
+  (forall x, exists y, R x y) -> forall x0,
+  exists f : nat -> A, f 0 = x0 /\ forall n, R (f n) (f (S n)).
+```
+
+This supplies `subset_path_lifting` and discharges the existing explicit path
+premise. `au_marked_child_unsatisfiable`, `au_marked_parent_unsatisfiable`,
+`covered_marked_closes`, `execute_rule_dc`, and `execute_initial_rule_dc` now
+have complete proofs/interfaces with no pending result. They depend on this
+DC axiom and the existing `Classical_Prop.classic`. No functional choice,
+classical epsilon, constructive indefinite description, proof irrelevance,
+or functional extensionality axiom has been added.
+
+AU/EU fulfilment and `model_existence` still depend only on `classic` and their
+source/statements are unchanged. The old pending-returning interface is also
+retained, so importing this experiment does not disguise its earlier boundary.
+
+Reproducible verification: `python3 verify_rocq.py`. The script copies only
+sources to a new temporary directory, compiles 15 modules in dependency order,
+prints assumptions, and kernel-checks the audit and dependency closure. It
+retains compiler logs and SHA-256 source hashes. Milestone 1 passed Rocq 9.1.0
+compilation and `rocq check` (exit 0), with logs from the recorded run at
+`/tmp/ctl-rocq-verify-1g6ryp90/`.
