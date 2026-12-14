@@ -47,7 +47,6 @@ Proof.
 intro H. destruct phi; try contradiction; simpl; try lia;
 try(rewrite red_size_neg_eq; lia).
 Qed.
-Search S(_ + 0).
 Lemma red_size_alpha2_lt {phi} :
   nnf_isalpha phi -> red_size (nnf_alpha2 phi) < red_size phi.
 Proof.
@@ -123,137 +122,7 @@ intros Hphi Hin. simpl in Hin. constructor 2.
 pose proof (size_remove_add_le_size_sum Hin) as H.
 destruct phi; try contradiction; simpl; simpl in H; lia.
 Qed.
-(*
-Theorem jump_child_branch_decr_size {ss : rdoseqt} (sc : state_conditions (`ss))
-:
-  forall br, In br (jump_child (`ss)) -> MR lexnat2 seqt_size br (`ss).
-Proof.
-constructor 1. simpl.
-pose proof (jump_child_pseqt ss sc nb parent_not_in_H ) as psec.
-set (sec := jump_child (`ss)). 
-rewrite Forall_forall in psec.
-pose proof (psec br H) as Hbr_reg.
-pose proof (nodup_H Hbr_reg) as ND.
-unfold jump_child in H.
-destruct (unenext (s_G (`ss))) as [| n l] eqn:Hunen.
-- simpl in H. destruct H as [breq | contra].
- + 
-symmetry in breq.
-subst br.
-simpl.
-destruct Hbr_reg as [NDbr Gincbr Hincbr].
-simpl in NDbr.
-simpl in Gincbr.
-simpl in Hincbr.
-assert
-  (HincA :
-    inclA (eqset (A:=nnf)) (s_G (` ss) :: s_H (` ss))  (power_set (cl_list (s_R (` ss))))).
-{
-  intros G HG.
-  apply InA_alt in HG.
-  destruct HG as [G0 [HeqG HG0]].
-  apply incl_inset_power_set.
-  exact nnf_eqdec.
-  intros phi Hphi.
-    assert (HinG0 : In phi G0).
-    {
-      unfold eqset in HeqG.
-      destruct HeqG as [HG_to_G0 _].
-      apply HG_to_G0.
-      exact Hphi.
-    }
 
-    apply Hincbr with (G := G0).
-    + exact HG0.
-    + exact HinG0.
-}
-pose proof
-  (@NoDupA_set_incl_length nnf nnf_eqdec
-     (s_G (` ss) :: s_H (` ss)) (power_set (cl_list (s_R (` ss))))
-     NDbr HincA) as Hbound.
-simpl in Hbound.
-lia.
-+ try contradiction.
-- simpl in H.
-  destruct H as [breq | H].
-+ symmetry in breq.
-  subst br.
-  simpl in *.
-  destruct Hbr_reg as [NDbr Gincbr Hincbr].
-  simpl in NDbr.
-  simpl in Hincbr.
-  assert
-  (HincA :
-    inclA (eqset (A:=nnf))
-      (s_G (` ss) :: s_H (` ss))
-      (power_set (cl_list (s_R (` ss))))).
-{
-  intros G HG.
-  apply InA_alt in HG.
-  destruct HG as [G0 [HeqG HG0]].
-
-  apply incl_inset_power_set.
-  - exact nnf_eqdec.
-  - intros a Ha.
-    destruct HeqG as [HG_to_G0 _].
-    apply Hincbr with (G := G0).
-    + exact HG0.
-    + apply HG_to_G0.
-      exact Ha.
-}
-
-pose proof
-  (@NoDupA_set_incl_length
-     nnf
-     nnf_eqdec
-     (s_G (` ss) :: s_H (` ss))
-     (power_set (cl_list (s_R (` ss))))
-     NDbr
-     HincA) as Hbound.
-
-simpl in Hbound.
-lia.
-+ apply in_map_iff in H.
-  destruct H as [phi [breq Hphi]].
-  symmetry in breq.
-  subst br.
-  simpl in *.
-  destruct Hbr_reg as [NDbr Gincbr Hincbr].
-  simpl in NDbr.
-  simpl in Hincbr.
-  assert
-  (HincA :
-    inclA (eqset (A:=nnf))
-      (s_G (` ss) :: s_H (` ss))
-      (power_set (cl_list (s_R (` ss))))).
-{
-  intros G HG.
-  apply InA_alt in HG.
-  destruct HG as [G0 [HeqG HG0]].
-
-  apply incl_inset_power_set.
-  - exact nnf_eqdec.
-  - intros a Ha.
-    destruct HeqG as [HG_to_G0 _].
-    apply Hincbr with (G := G0).
-    + exact HG0.
-    + apply HG_to_G0.
-      exact Ha.
-}
-
-pose proof
-  (@NoDupA_set_incl_length
-     nnf
-     nnf_eqdec
-     (s_G (` ss) :: s_H (` ss))
-     (power_set (cl_list (s_R (` ss))))
-     NDbr
-     HincA) as Hbound.
-
-simpl in Hbound.
-lia.
-Qed.
-*)
 
 Lemma D_rule_red_size :
   forall s,
@@ -370,8 +239,7 @@ rewrite map_length in Hbound.
 lia.
 Qed.
 
-(* The decrease argument depends only on regularity and on the fact that the
-   current state has not already occurred in its history.  It applies to
+(* Real candidates are unblocked and strictly extend the history. This applies to
    every member of the jump list, including lists of arbitrary length. *)
 Corollary jump_children_decr_size (ss : rdoseqt) :
   Forall (fun child => MR lexnat2 seqt_size child (`ss))

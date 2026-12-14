@@ -1,0 +1,1248 @@
+CTL one-pass tableau: Unfulfilled Eventuality Persistence
+只读项目检查报告
+
+检查范围：当前 theories 目录下的 .v 文件。
+本报告严格区分活动代码和 (* ... *) 注释中的旧代码。注释代码不能作为已经由 Rocq 检查过的结果使用。
+
+======================================================================
+A. Exact Definitions
+======================================================================
+
+1. NNF constructors
+
+文件：nnf.v:10-20
+
+Inductive nnf : Type :=
+  | var (p : string)
+  | neg (p : string)
+  | and (phi psi : nnf)
+  | or (phi psi : nnf)
+  | ebef (phi psi : nnf)
+  | eunt (phi psi : nnf)
+  | abef (phi psi : nnf)
+  | aunt (phi psi : nnf)
+  | enext (phi : nnf)
+  | anext (phi : nnf).
+
+因此项目中的 eventuality constructors 是：
+
+- EU eventuality: eunt phi psi
+- AU eventuality: aunt phi psi
+- EX obligation: enext phi
+- AX obligation: anext phi
+
+2. Alpha classification
+
+文件：nnf.v:61-68
+
+Definition nnf_isalpha (phi : nnf) : Prop :=
+  match phi with
+  | and _ _ => True
+  | abef _ _ => True
+  | ebef _ _ => True
+  | _       => False
+  end.
+
+只有 and、EBEF、ABEF 是 alpha formulas。
+
+3. Alpha expansion formulas
+
+文件：nnf.v:90-104
+
+Definition nnf_alpha1 (xi : nnf) : nnf :=
+  match xi with
+  | and phi psi => phi
+  | ebef phi psi => neg_nnf psi
+  | abef phi psi => neg_nnf psi
+  | _       => df_nnf
+  end.
+
+Definition nnf_alpha2 (xi : nnf) : nnf :=
+  match xi with
+  | and phi psi => psi
+  | ebef phi psi => or phi (enext (ebef phi psi))
+  | abef phi psi => or phi (anext (abef phi psi))
+  | _       => df_nnf
+  end.
+
+注意：EBEF/ABEF 的这里的 alpha expansion 与 EU/AU eventuality 不同；EU/AU eventuality 是 eunt/aunt，属于 beta 分类。
+
+4. Beta classification
+
+文件：nnf.v:106-112
+
+Definition nnf_isbeta (phi : nnf) : Prop :=
+  match phi with
+  | or _ _  => True
+  | eunt _ _ => True
+  | aunt _ _ => True
+  | _       => False
+  end.
+
+文件：nnf.v:121-131
+
+Definition nnf_iseu (phi : nnf) : bool :=
+  match phi with
+  | eunt _ _ => true
+  | _        => false
+  end.
+
+Definition nnf_isau (phi : nnf) : bool :=
+  match phi with
+  | aunt _ _ => true
+  | _        => false
+  end.
+
+5. Beta branch formulas
+
+文件：nnf.v:151-165
+
+Definition nnf_beta1 (xi : nnf) : nnf :=
+  match xi with
+  | or phi psi  => phi
+  | eunt phi psi => psi
+  | aunt phi psi => psi
+  | _       => df_nnf
+  end.
+
+Definition nnf_beta2 (xi : nnf) : nnf :=
+  match xi with
+  | or phi psi  => psi
+  | eunt phi psi => and phi (enext (eunt phi psi))
+  | aunt phi psi => and phi (anext (aunt phi psi))
+  | _       => df_nnf
+  end.
+
+因此：
+
+- eunt phi psi 的 beta1 branch 是 psi，表示 fulfilment；
+- eunt phi psi 的 beta2 branch 是 and phi (enext (eunt phi psi))，表示 postponement；
+- aunt phi psi 的 beta1 branch 是 psi，表示 fulfilment；
+- aunt phi psi 的 beta2 branch 是 and phi (anext (aunt phi psi))，表示 postponement。
+
+6. Tableau alpha child
+
+文件：seqt.v:235-240
+
+Definition alpha_child (phi : nnf) (s : doseqt) : doseqt :=
+{|
+  s_G := nnf_alpha1 phi :: nnf_alpha2 phi :: remove_nnf phi (s_G s);
+  s_H := s_H s;
+  s_R := s_R s
+|}.
+
+7. Tableau beta children
+
+文件：seqt.v:270-282
+
+Definition beta1_child (phi : nnf) (s : doseqt) : doseqt :=
+{|
+  s_G := nnf_beta1 phi :: remove_nnf phi (s_G s);
+  s_H := s_H s;
+  s_R := s_R s
+|}.
+
+Definition beta2_child (phi : nnf) (s : doseqt) : doseqt :=
+{|
+  s_G := nnf_beta2 phi :: remove_nnf phi (s_G s);
+  s_H := s_H s;
+  s_R := s_R s
+|}.
+
+8. Next extraction
+
+文件：seqt.v:386-401
+
+Fixpoint unanext (G : list nnf) : list nnf :=
+  match G with
+  | []                => []
+  | (anext phi) :: Gtl => phi :: unanext Gtl
+  | _ :: Gtl           => unanext Gtl
+  end.
+
+Fixpoint unenext (G : list nnf) : list nnf :=
+  match G with
+  | []                => []
+  | (enext phi) :: Gtl => phi :: unenext Gtl
+  | _ :: Gtl           => unenext Gtl
+  end.
+
+Definition unnext_for (phi : nnf) (G : list nnf) : list nnf :=
+  phi :: unanext G.
+
+`unenext` 只提取 enext formulas；`unanext` 只提取 anext formulas。
+
+9. Temporary jump children
+
+文件：seqt.v:417-436
+
+Definition temporary_jump_child (s : doseqt) : list doseqt :=
+  match unenext (s_G s) with
+  | [] =>
+      let Gchild := unanext (s_G s) in
+      [{|
+        s_G := Gchild;
+        s_H := (Gchild, S (length (s_H s))) :: s_H s;
+        s_R := s_R s
+      |}]
+  | L =>
+      map
+        (fun phi =>
+          let Gchild := phi :: unanext (s_G s) in
+          {|
+            s_G := Gchild;
+            s_H := (Gchild, S (length (s_H s))) :: s_H s;
+            s_R := s_R s
+          |})
+        L
+  end.
+
+关键点：如果存在 EX obligations，则每个 phi : unenext (s_G s) 产生一个 child，其 Gamma 是 phi :: unanext (s_G s)。如果没有 EX obligation，则仍产生一个 child，其 Gamma 是 unanext (s_G s)，保证 serial successor。
+
+10. Jump children and blocking
+
+文件：seqt.v:508-518
+
+Definition jump_child_blocked
+  (parent child : doseqt) : bool :=
+  if get_blocker_G (s_G child) parent then
+    true
+  else
+    false.
+
+Definition jump_child (s : doseqt) : list doseqt :=
+  filter
+    (fun child => negb (jump_child_blocked s child))
+    (temporary_jump_child s).
+
+因此 jump_child 是 temporary_jump_child 中没有被 history blocker 阻塞的 child。
+
+11. Downward tableau shape
+
+文件：proper.v:29-36
+
+Definition proper_downward (x : ptree) : Prop :=
+match x with
+| talpha c _ phi   => t_dose c = alpha_child phi (t_dose x)
+| tbeta1 c _ _ phi => t_dose c = beta1_child phi (t_dose x)
+| tbeta2 c _ _ phi => t_dose c = beta2_child phi (t_dose x)
+| talt c1 c2 _ _ phi   => t_dose c1 = beta1_child phi (t_dose x) /\  t_dose c2 = beta2_child phi (t_dose x)
+| tjump cs fs _ =>  map t_dose cs = jump_child (D_rule( t_dose x))
+end.
+
+这一定义是公式 preservation 证明从 ptree 结构回到 doseqt expansion 的主要桥梁。
+
+12. UEV and upward definitions
+
+文件：proper.v:38-64
+
+Fixpoint uev_lookup (phi : nnf) (u : list (nnf * nat)) : option nat :=
+  match u with
+  | [] => None
+  | (psi, n) :: us =>
+      if nnf_eqdec phi psi
+      then Some n
+      else uev_lookup phi us
+  end.
+
+Fixpoint uev_min (f g : list (nnf * nat)) : list (nnf * nat) :=
+  match f with
+  | [] => []
+  | (phi, n) :: fs =>
+      match uev_lookup phi g with
+      | None => uev_min fs g
+      | Some m => (phi, Nat.min n m) :: uev_min fs g
+      end
+  end.
+
+Fixpoint uev_excl (phi : nnf) (u : list (nnf * nat)) : list (nnf * nat) :=
+  match u with
+  | [] => []
+  | (psi, n) :: us =>
+      if nnf_eqdec phi psi
+      then us
+      else (psi, n) :: uev_excl phi us
+  end.
+
+文件：proper.v:166-176
+
+Definition t_uev_jump
+  (x : ptree) : list (nnf * nat) :=
+  match x with
+  | tjump cs fs _ =>
+      let parent := fst fs in
+      let blocked := get_blocked_jump parent (temporary_jump_child parent) in
+      build_jump_eu parent cs blocked (unenext (s_G parent))
+      ++
+      build_jump_au cs blocked (unanext (s_G parent))
+  | _ => []
+  end.
+
+文件：proper.v:178-183
+
+Definition proper_beta_upward (parent_uev child1_uev child2_uev merged_uev : list (nnf * nat))
+(parent_mrk child1_mrk child2_mrk : bool) : Prop :=
+(parent_uev = child1_uev /\ parent_mrk = false /\  child1_mrk = false /\ child2_mrk = true)
+\/ (parent_uev = child2_uev /\ parent_mrk = false /\ child1_mrk = true /\ child2_mrk = false)
+\/ (parent_uev = [] /\ parent_mrk = true /\ child1_mrk = true /\ child2_mrk = true)
+\/ (parent_uev = merged_uev /\ parent_mrk = false /\ child1_mrk = false /\ child2_mrk = false).
+
+文件：proper.v:185-199
+
+Definition jump_has_large_uev (x : ptree) (cs : list ptree) : Prop :=
+  exists c psi i, In c cs /\ In psi (t_G c) /\ In (psi, i) (t_uev c) /\ i > length (t_H x).
+
+Definition jump_should_mark (x : ptree) (cs : list ptree) : Prop := 
+existsb t_mrk cs = true \/ jump_has_large_uev x cs.
+
+Definition proper_upward (x : ptree) : Prop := match x with
+  | talpha c _ _ => t_uev x = t_uev c /\ t_mrk x = t_mrk c
+  | tbeta1 c _ _ _ => (t_uev x) = (t_uev c)
+  | tbeta2 c _ _ _ => (t_uev x) = (t_uev c)
+  | talt c1 c2 beta_or _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2)) 
+  | talt c1 c2 beta_au _ phi => (t_uev x) = (uev_min (uev_excl phi (t_uev c1)) (t_uev c2))
+  | talt c1 c2 beta_eu _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2))
+  | tjump cs _ _ => (t_mrk x = true <-> jump_should_mark x cs) /\ eqset (t_uev x) (t_uev_jump x)
+  end.
+
+======================================================================
+B. Existing Verified Lemmas
+======================================================================
+
+一、NNF classification
+
+文件：nnf.v:167
+
+Lemma beta_not_alpha [phi] : nnf_isbeta phi -> ~ nnf_isalpha phi.
+
+证明状态：Qed。
+
+二、Alpha/beta child regularity
+
+文件：seqt.v:250-264
+
+Theorem alpha_child_pseqt [phi : nnf] (Hphi : nnf_isalpha phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (alpha_child phi (`ss)).
+
+证明状态：Qed。
+
+文件：seqt.v:291-304
+
+Theorem beta1_child_pseqt [phi : nnf] (Hphi : nnf_isbeta phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (beta1_child phi (`ss)).
+
+证明状态：Qed。
+
+文件：seqt.v:306-319
+
+Theorem beta2_child_pseqt [phi : nnf] (Hphi : nnf_isbeta phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (beta2_child phi (`ss)).
+
+证明状态：Qed。
+
+三、Next extraction lemmas
+
+文件：seqt.v:615-625
+
+Lemma in_unenext_in_enext [G] :
+  forall phi, In phi (unenext G) -> In (enext phi) G.
+
+Lemma in_unanext_in_anext [G] :
+  forall phi, In phi (unanext G) -> In (anext phi) G.
+
+证明状态：两者均为 Qed。
+
+文件：seqt.v:639-661
+
+Lemma in_enext_in_unenext [G] :
+  forall phi, In (enext phi) G -> In phi (unenext G).
+
+Lemma in_anext_in_unanext [G] :
+  forall phi, In (anext phi) G -> In phi (unanext G).
+
+证明状态：两者均为 Qed。
+
+四、History / jump child lemmas
+
+文件：seqt.v:520-550
+
+Lemma jump_child_blocked_false_iff : forall parent child,
+  jump_child_blocked parent child = false <->
+  candidate_unblocked (s_G child) parent.
+
+Lemma jump_child_In_iff : forall parent child,
+  In child (jump_child parent) <->
+  In child (temporary_jump_child parent) /\
+  candidate_unblocked (s_G child) parent.
+
+证明状态：两者均为 Qed。
+
+文件：seqt.v:552-559
+
+Lemma jump_child_In_temporary : forall parent child,
+  In child (jump_child parent) -> In child (temporary_jump_child parent).
+
+Lemma jump_child_candidate_unblocked : forall parent child,
+  In child (jump_child parent) ->
+  candidate_unblocked (s_G child) parent.
+
+证明状态：两者均为 Qed。
+
+文件：seqt.v:561-571
+
+Lemma temporary_jump_child_history_shape : forall parent child,
+  In child (temporary_jump_child parent) ->
+  s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+
+证明状态：Qed。
+
+文件：seqt.v:589-613
+
+Lemma temporary_jump_child_history_levels : forall parent child,
+  history_levels_ok (s_H parent) ->
+  In child (temporary_jump_child parent) ->
+  history_levels_ok (s_H child).
+
+Lemma jump_child_history_levels : forall parent child,
+  history_levels_ok (s_H parent) ->
+  In child (jump_child parent) ->
+  history_levels_ok (s_H child).
+
+证明状态：均为 Qed。
+
+五、Semantics-level formula expansion lemmas
+
+这些不是 tableau-path persistence lemmas，但明确了 alpha/beta branch 的语义。
+
+文件：semantics.v:260-264
+
+Theorem force_alpha_iff :
+  kripke_complete M ->
+    forall [w phi], nnf_isalpha phi ->
+      (force M w phi <->
+      force M w (nnf_alpha1 phi) /\ force M w (nnf_alpha2 phi)).
+
+证明状态：Qed，但标有 Requires XM。
+
+文件：semantics.v:377-381
+
+Theorem force_beta_iff :
+    kripke_complete M ->
+    forall [w phi], nnf_isbeta phi ->
+      (force M w phi <->
+      force M w (nnf_beta1 phi) \/ force M w (nnf_beta2 phi)).
+
+证明状态：Qed。
+
+文件：semantics.v:362-375
+
+Lemma sat_alpha_child (KM : kripke_complete M):
+  forall [i phi s], nnf_isalpha phi ->
+  In phi (s_G s) -> sat M i (s_G s) ->
+    sat M i (s_G (alpha_child phi s)).
+
+证明状态：Qed，但标有 Requires XM。
+
+文件：semantics.v:531-547
+
+Lemma sat_beta_children (KM : kripke_complete M): forall [i phi s],
+  nnf_isbeta phi -> In phi (s_G s) -> sat M i (s_G s) ->
+    sat M i (s_G (beta1_child phi s)) \/
+    sat M i (s_G (beta2_child phi s)).
+
+证明状态：Qed。
+
+文件：semantics.v:549-560
+
+Lemma sat_enext : forall w G phi, In phi (unenext G) -> sat M w G ->
+  exists w',  kseq M w w' /\ force M w' phi.
+
+Lemma sat_anext : forall w G phi, In phi (unanext G) -> sat M w G ->
+  forall w', kseq M w w' -> force M w' phi.
+
+证明状态：均为 Qed。
+
+文件：semantics.v:570-633
+
+Lemma sat_jump_child :
+  forall [w s child], kripke_complete M -> sat M w (s_G s) ->
+    In child (jump_child s) -> exists v, kseq M w v /\ sat M v (s_G child).
+
+证明状态：Qed。
+
+六、UEV lemmas
+
+文件：unravel.v:996-1011
+
+Lemma uev_lookup_sound :
+  forall (phi : nnf) (u : list (nnf * nat)) n,
+    uev_lookup phi u = Some n ->
+    In (phi, n) u.
+
+证明状态：Qed。
+
+文件：unravel.v:1013-1054
+
+Lemma uev_min_source :
+  forall (f g : list (nnf * nat))
+         (theta : nnf) (k : nat),
+    In (theta, k) (uev_min f g) ->
+    exists n m,
+      In (theta, n) f /\
+      In (theta, m) g /\
+      k = Nat.min n m.
+
+证明状态：Qed。
+
+文件：unravel.v:1056-1088
+
+Lemma uev_excl_no_key :
+  forall (theta : nnf) (u : list (nnf * nat)),
+    NoDup (map fst u) ->
+    forall k,
+      ~ In (theta, k) (uev_excl theta u).
+
+证明状态：Qed。
+
+文件：unravel.v:1090-1134
+
+Lemma jump_real_child_uev_bound :
+  forall (cs : list ptree)
+         (fs : full_seqt)
+         (xi : nnf)
+         (c : ptree)
+         (theta : nnf)
+         (n : nat),
+    proper (tjump cs fs xi) ->
+    In c cs ->
+    In theta (t_G c) ->
+    In (theta, n) (t_uev c) ->
+    n <= length (t_H (tjump cs fs xi)).
+
+证明状态：Qed。
+
+七、UEV child lemmas found in proper.v
+
+以下内容位于 proper.v:288-654 的注释块中，不能作为活动 verified lemmas 使用。
+
+注释中的 statement：proper.v:804-820
+
+Lemma uev_incl_child : forall x, proper x ->
+  forall y, is_child y x -> incl (t_uev x) (t_uev y).
+
+注释中的 statement：proper.v:822-833
+
+Lemma uev_monotone : forall x, gproper x ->
+  forall z, desc z x -> incl (t_uev x) (t_uev z).
+
+注释中的 statement：proper.v:835-839
+
+Corollary uev_not_nil_desc : forall x, gproper x ->
+  forall z, desc z x -> t_uev x <> [] -> t_uev z <> [].
+
+注释中的 statement：proper.v:940-968
+
+Theorem unt_only_uev : forall x, gproper x ->
+  forall xi, In xi (t_uev x) -> exists phi psi, xi = unt phi psi.
+
+这些证明曾经是旧 CTL 版本的一部分，但当前文件中被注释掉，不能直接复用为 Rocq 常量。
+
+八、unfulfilled persistence and fulfilment old code
+
+以下代码位于 unravel.v:1390-2151 的注释块内。
+
+注释中的 statement：unravel.v:1930-1935
+
+Lemma unful_persist :
+  forall i phi psi, In (unt phi psi) (t_G (unravel i)) ->
+  (forall j, j >= i -> ~ In psi (t_G (unravel j))) ->
+  forall j, j >= i -> (In (unt phi psi) (t_G (unravel j)) \/
+  In (and phi (next (unt phi psi))) (t_G (unravel j)) \/
+  In (next (unt phi psi)) (t_G (unravel j))).
+
+注释中的 statement：unravel.v:2068-2072
+
+Corollary unful_persist_in_state :
+  forall i phi psi, In (unt phi psi) (t_G (unravel i)) ->
+  (forall j, j >= i -> ~ In psi (t_G (unravel j))) ->
+  forall j, j >= i -> t_isstate (unravel j) ->
+  In (next (unt phi psi)) (t_G (unravel j)).
+
+注释中的 statement：unravel.v:2088-2090
+
+Theorem unravel_ev_fulfilled :
+  forall i phi psi, In (unt phi psi) (t_G (unravel i)) ->
+  exists k, k >= i /\ In psi (t_G (unravel k)).
+
+这些是未验证的旧证明草稿，不应标记为 Qed 结果。
+
+======================================================================
+C. Eventuality Propagation Analysis
+======================================================================
+
+1. EU eventuality
+
+项目中的 EU constructor 是：
+
+eunt phi psi
+
+展开：
+
+beta1(eunt phi psi) = psi
+beta2(eunt phi psi) = and phi (enext (eunt phi psi))
+
+因此：
+
+- fulfilment branch 直接包含 psi；
+- postponement branch 保留 phi，并产生 EX obligation enext (eunt phi psi)。
+
+当 beta2 branch 被选中时，alpha expansion of and 会把两个 conjunct 放入 child Gamma；其中 enext eventuality 会在 jump successor 中由 unenext 提取，并在 temporary_jump_child 中生成：
+
+phi :: unanext (s_G s)
+
+对应的具体活动定义：
+
+- nnf_beta2：nnf.v:159-165
+- beta2_child：seqt.v:277-282
+- unenext：seqt.v:393-398
+- temporary_jump_child：seqt.v:417-436
+
+真实 jump child 的 Gamma relation 由：
+
+proper_downward：proper.v:35
+jump_child：seqt.v:515-518
+jump_child_In_iff：seqt.v:539-550
+
+给出。
+
+然而，当前没有活动 theorem 将：
+
+In (eunt phi psi) (t_G parent)
+
+在未选择 fulfilment branch 时直接转成下一路径节点的 Gamma membership。旧的 `unful_persist` 只能作为注释证明草稿参考。
+
+2. AU eventuality
+
+项目中的 AU constructor 是：
+
+aunt phi psi
+
+展开：
+
+beta1(aunt phi psi) = psi
+beta2(aunt phi psi) = and phi (anext (aunt phi psi))
+
+因此：
+
+- fulfilment branch 是 psi；
+- postponement branch 保留 phi，并产生 AX obligation anext (aunt phi psi)。
+
+`unanext` 在 jump successor 中提取 AX obligations；temporary jump child 的 Gamma 是：
+
+phi :: unanext (s_G s)
+
+其对应活动定义为：
+
+- nnf_beta2：nnf.v:159-165
+- beta2_child：seqt.v:277-282
+- unanext：seqt.v:386-391
+- temporary_jump_child：seqt.v:417-436
+
+AU 与 EU 的主要代码区别在于：
+
+- AU postponement uses anext and unanext;
+- EU postponement uses enext and unenext;
+- proper_upward 对 AU 使用 uev_excl；
+- proper_upward 对 EU 不使用 uev_excl。
+
+3. talt 和 uev_min
+
+活动定义：proper.v:195-197
+
+beta_or:
+
+t_uev x = uev_min (t_uev c1) (t_uev c2)
+
+beta_au:
+
+t_uev x = uev_min (uev_excl phi (t_uev c1)) (t_uev c2)
+
+beta_eu:
+
+t_uev x = uev_min (t_uev c1) (t_uev c2)
+
+活动 lemma `uev_min_source` 只能证明：
+
+In (theta,k) (uev_min f g)
+
+推出 theta 在 f 和 g 中都存在，且 k 是两个 level 的 min。
+
+它不能单独证明沿一条实际路径选择的 child 继续含有该 key。需要 talt fairness 和 branch-specific preservation lemma。
+
+4. AU 的 uev_excl 问题
+
+`uev_excl phi (t_uev c1)` 会删除 key phi。活动 lemma：
+
+Lemma uev_excl_no_key :
+  forall (theta : nnf) (u : list (nnf * nat)),
+    NoDup (map fst u) ->
+    forall k, ~ In (theta,k) (uev_excl theta u).
+
+它只证明被排除的 key 不存在，不能证明其他 key 保留。
+
+对于未完成 aunt phi psi，需要额外证明：如果 eventuality key 不是被 fulfilment 的 phi 本身，则 uev_excl 不会丢失它；如果 key 正好相关，则必须使用未 fulfil 假设排除 beta1/fulfilment 情形。
+
+5. Marking
+
+proper_upward 对 talt 没有显式 marking 条件；talt 的 upward relation 只描述 t_uev。
+
+显式的 marking 传播只存在于：
+
+- talpha：t_mrk x = t_mrk c；
+- tjump：t_mrk x = true <-> jump_should_mark x cs；
+- proper_beta_upward：定义中描述了 parent/child marks 的四种情况，但当前 proper_upward 并没有直接调用该定义。
+
+因此，回答“当前 proper_upward 是否包含 talt 的全部 marking 条件”是：NOT VERIFIED / 很可能不是。当前 active proper_upward 的 talt 分支没有 t_mrk 条件。
+
+6. Marked/closed branch 是否能出现在无限路径
+
+`proper` 具有：
+
+mrk_all_false : t_mrk x = false
+
+但 `gproper` 本身只是：
+
+Definition gproper (x : ptree) := proper x /\\ dproper x.
+
+并没有单独的“closed node 不能出现在 valid_run”定义。
+
+valid_run 只要求 psgu 相邻关系。因而目前不能仅从 valid_run 推出路径排除了 marked/closed branch；需要用每个路径节点的 `proper` 假设，或额外证明路径所有节点均来自 unmarked open tableau。
+
+7. Virtual successor
+
+活动 `psgu` 的 jump 分支允许：
+
+is_child (u_node curr) (u_node prev) \/ virtual_step (...) (u_node curr)
+
+真实 child 可使用 `jump_real_child_uev_bound`。
+
+virtual successor 只能通过：
+
+- virtual_target_of_spec：unravel.v:177-193；
+- loop_target：proper.v:1368-1378；
+- filler：proper.v:1337-1346；
+
+获得 Gamma/history 对应。当前没有活动 virtual successor formula-preservation lemma。
+
+======================================================================
+D. Missing Lemma Statements
+======================================================================
+
+以下是完成 unfulfilled_uev_persistence 所需的最小辅助引理集合。所有 statement 使用项目中已存在的类型、constructor 和函数名。
+
+1. Alpha child Gamma preservation
+
+建议：
+
+Lemma alpha_child_gamma_preservation :
+  forall (s : doseqt) (phi xi : nnf),
+    nnf_isalpha phi ->
+    In phi (s_G s) ->
+    In xi (s_G s) ->
+    xi <> phi ->
+    In xi (s_G (alpha_child phi s)).
+
+这是由 alpha_child 的 remove_nnf 直接得到的局部 lemma。当前没有找到同名活动 lemma。
+
+还需要展开结果：
+
+Lemma alpha_child_alpha1_in :
+  forall s phi,
+    nnf_isalpha phi ->
+    In (nnf_alpha1 phi) (s_G (alpha_child phi s)).
+
+Lemma alpha_child_alpha2_in :
+  forall s phi,
+    nnf_isalpha phi ->
+    In (nnf_alpha2 phi) (s_G (alpha_child phi s)).
+
+条件 `In phi (s_G s)` 是否需要，应以实际 proof 为准；定义本身不需要，但 tableau rule 调用需要。
+
+2. Beta child Gamma preservation
+
+建议：
+
+Lemma beta_child_gamma_preservation :
+  forall (child : doseqt) (s : doseqt) (phi xi : nnf),
+    child = beta1_child phi s \/ child = beta2_child phi s ->
+    In phi (s_G s) ->
+    xi <> phi ->
+    In xi (s_G s) ->
+    In xi (s_G child).
+
+更适合直接分两个 theorem：
+
+Lemma beta1_child_beta1_in :
+  forall s phi,
+    nnf_isbeta phi ->
+    In phi (s_G s) ->
+    In (nnf_beta1 phi) (s_G (beta1_child phi s)).
+
+Lemma beta2_child_beta2_in :
+  forall s phi,
+    nnf_isbeta phi ->
+    In phi (s_G s) ->
+    In (nnf_beta2 phi) (s_G (beta2_child phi s)).
+
+这些可直接由 beta1_child/beta2_child 展开证明；当前未找到已有活动 lemma。
+
+3. Eventuality postponement formulas
+
+建议针对具体 constructors：
+
+Lemma eu_postponement_formula :
+  forall s phi psi,
+    In (eunt phi psi) (s_G s) ->
+    In (and phi (enext (eunt phi psi)))
+       (s_G (beta2_child (eunt phi psi) s)).
+
+Lemma au_postponement_formula :
+  forall s phi psi,
+    In (aunt phi psi) (s_G s) ->
+    In (and phi (anext (aunt phi psi)))
+       (s_G (beta2_child (aunt phi psi) s)).
+
+Lemma eu_fulfilment_formula :
+  forall s phi psi,
+    In (eunt phi psi) (s_G s) ->
+    In psi (s_G (beta1_child (eunt phi psi) s)).
+
+Lemma au_fulfilment_formula :
+  forall s phi psi,
+    In (aunt phi psi) (s_G s) ->
+    In psi (s_G (beta1_child (aunt phi psi) s)).
+
+These are NOT VERIFIED as existing lemmas; the formula definitions make them plausible.
+
+4. Next obligation into temporary jump child
+
+建议 EU：
+
+Lemma eu_next_in_temporary_jump_child :
+  forall s phi psi child,
+    In (eunt phi psi) (s_G s) ->
+    In child (temporary_jump_child s) ->
+    In (eunt phi psi) (s_G child) \/
+    In (enext (eunt phi psi)) (s_G s) /\\
+    In phi (s_G child).
+
+该 statement 不是最小形式，因为 temporary_jump_child 只保证 `phi :: unanext` 或 `unanext`；更准确的实用版本是：
+
+Lemma eu_next_child_shape :
+  forall s child,
+    In child (temporary_jump_child s) ->
+    exists G,
+      s_G child = G /\\
+      (G = unanext (s_G s) \/
+       exists phi,
+         In phi (unenext (s_G s)) /\\
+         G = phi :: unanext (s_G s)).
+
+建议 AU 对应：
+
+Lemma au_next_child_shape :
+  forall s child,
+    In child (temporary_jump_child s) ->
+    exists G,
+      s_G child = G /\\
+      (G = unanext (s_G s) \/
+       exists phi,
+         In phi (unenext (s_G s)) /\\
+         G = phi :: unanext (s_G s)).
+
+注意：temporary_jump_child 同时处理 EX 和 AX；branch-specific 的 obligation 需要先从 `unenext`/`unanext` membership 得到。
+
+5. Real jump successor preservation
+
+建议：
+
+Lemma real_jump_child_gamma_correspondence :
+  forall (x : ptree) (c : ptree),
+    t_isjump x ->
+    is_child c x ->
+    exists child : doseqt,
+      child = t_dose c /\\
+      In child (jump_child (t_dose x)).
+
+当前 `proper_downward` 只给出：
+
+map t_dose cs = jump_child (D_rule (t_dose x))
+
+因此实际可用的 statement 可能应写为：
+
+Lemma real_jump_child_gamma_correspondence' :
+  forall cs fs xi c,
+    In c cs ->
+    t_dose c = t_dose c ->
+    In (t_dose c) (jump_child (D_rule (t_dose (tjump cs fs xi)))).
+
+其中第二个 premise 是恒等式，只是显示 map membership 展开后的形状；实际证明时应使用 `downward_ok` 和 `in_map_iff`。
+
+当前没有找到活动的 Gamma correspondence lemma。
+
+6. Virtual successor Gamma correspondence
+
+`loop_target` 已有以下完整信息：
+
+exists h,
+  In h (t_H x) /\\
+  eqset (fst h) (s_G c) /\\
+  x <=/ y /\\
+  y <=/ rt /\\
+  core_node y rt /\\
+  eqset (t_G y) (fst h) /\\
+  length (t_H y) = snd h.
+
+缺少的是将 eventuality membership 与 `eqset (t_G y) (fst h)` 结合的 lemma，例如：
+
+Lemma loop_target_gamma_preserves_membership :
+  forall x c y rt h xi,
+    loop_target x c y rt ->
+    In h (t_H x) ->
+    eqset (fst h) (s_G c) ->
+    eqset (t_G y) (fst h) ->
+    In xi (s_G c) ->
+    In xi (t_G y).
+
+该 statement 可能需要调整为 `eqset_in_iff` 的形式；当前没有活动 lemma 直接完成它。
+
+7. Unfulfilled persistence at Gamma level
+
+建议最小形式：
+
+Lemma unfulfilled_eu_persistence_gamma :
+  forall i phi psi,
+    In (eunt phi psi) (t_G (unravel i)) ->
+    (forall j, j >= i -> ~ In psi (t_G (unravel j))) ->
+    forall j, j >= i,
+      In (eunt phi psi) (t_G (unravel j)) \/
+      In (and phi (enext (eunt phi psi)))
+         (t_G (unravel j)) \/
+      In (enext (eunt phi psi)) (t_G (unravel j)).
+
+建议 AU：
+
+Lemma unfulfilled_au_persistence_gamma :
+  forall i phi psi,
+    In (aunt phi psi) (t_G (unravel i)) ->
+    (forall j, j >= i -> ~ In psi (t_G (unravel j))) ->
+    forall j, j >= i,
+      In (aunt phi psi) (t_G (unravel j)) \/
+      In (and phi (anext (aunt phi psi)))
+         (t_G (unravel j)) \/
+      In (anext (aunt phi psi)) (t_G (unravel j)).
+
+但是当前活动代码中没有 `unravel` 的 active definition；活动无限路径是 `r : urun`。因此若不恢复旧 `unravel`，实际 statement 应改写成：
+
+forall r : urun, valid_run r -> ... t_G (u_node (r j)) ...
+
+8. UEV key preservation on ordinary child
+
+旧注释 lemma `uev_incl_child` 的 statement 是：
+
+Lemma uev_incl_child : forall x, proper x ->
+  forall y, is_child y x -> incl (t_uev x) (t_uev y).
+
+它位于 proper.v:804-820 注释块中，NOT VERIFIED as active。
+
+建议重建活动版本时至少分情况：
+
+Lemma uev_key_preserved_child :
+  forall x y theta n,
+    proper x ->
+    is_child y x ->
+    In (theta,n) (t_uev x) ->
+    In (theta,n) (t_uev y).
+
+对于 `talt` 这不是对任意 child 都成立，因为 UEV 使用 `uev_min`，需要两个 child 都包含该 key。
+
+9. UEV key preservation at talt
+
+建议 EU/beta_eu：
+
+Lemma beta_eu_uev_key_preserved :
+  forall x c1 c2 theta n,
+    x = talt c1 c2 beta_eu (t_fseqt x) (t_prinform_value) ->
+    In (theta,n) (t_uev x) ->
+    In theta (t_uev c1) /\\ In theta (t_uev c2).
+
+上式不能直接使用 `t_prinform_value`，因为该标识符不存在；因此实际 theorem 必须用 destruct pattern 或直接写：
+
+Lemma beta_eu_uev_min_source :
+  forall c1 c2 fs phi theta n,
+    In (theta,n) (t_uev (talt c1 c2 beta_eu fs phi)) ->
+    exists n1 n2,
+      In (theta,n1) (t_uev c1) /\\
+      In (theta,n2) (t_uev c2) /\\
+      n = Nat.min n1 n2.
+
+该 statement 可由 `uev_min_source` 实例化，当前没有专门 wrapper lemma。
+
+建议 AU：
+
+Lemma beta_au_uev_min_source :
+  forall c1 c2 fs phi theta n,
+    In (theta,n) (t_uev (talt c1 c2 beta_au fs phi)) ->
+    exists n1 n2,
+      In (theta,n1) (uev_excl phi (t_uev c1)) /\\
+      In (theta,n2) (t_uev c2) /\\
+      n = Nat.min n1 n2.
+
+该 statement 同样可由 uev_min_source 得到，但需单独处理 exclusion。
+
+10. Marking exclusion lemma
+
+当前 proper_upward 的 talt 分支没有 marks。建议至少确认或补充：
+
+Lemma talt_unmarked_uev_case :
+  forall c1 c2 bt fs phi,
+    proper (talt c1 c2 bt fs phi) ->
+    t_mrk (talt c1 c2 bt fs phi) = false.
+
+但这只能由 `mrk_all_false` 得到，不能说明 child marking 情况。若 proof 需要 Florian 风格的 beta marking case distinction，则需要增强 upward invariant；当前不存在准确的活动 statement。
+
+======================================================================
+E. Potential Blocking Issues
+======================================================================
+
+1. 真正的逻辑/定义问题：活动 infinite path 与旧证明对象不一致
+
+活动定义：
+
+urun := nat -> uconfig
+valid_run r := forall n, psgu (r n) (r (S n))
+
+旧 persistence/fulfilment 代码使用：
+
+unravel : nat -> ptree
+
+但 `unravel` 所在的整个旧段落位于 unravel.v:1390-2151 注释块中。因此旧 `unful_persist` 的 proof 不能直接复制到活动项目；必须改写成 `u_node (r n)` 版本。
+
+2. 真正的逻辑问题：UEV monotonicity 旧 theorem 不活动
+
+`uev_incl_child`、`uev_monotone`、`uev_not_nil_desc`、`unt_only_uev` 都位于 proper.v 注释块中。当前活动代码没有普通 child 的 UEV preservation theorem。
+
+3. 仅缺少辅助 lemma：Gamma membership 的 remove 计算
+
+alpha_child/beta child 的基本 membership 事实应可由 `in_remove`、`In` 和定义展开证明；这不是 tableau 逻辑问题，只是当前没有命名 lemma。
+
+4. 真正的逻辑问题：AU/EU branch semantics 与 UEV aggregation 的关系
+
+UEV aggregation 不是简单 union：
+
+- beta_or / beta_eu 使用 `uev_min`；
+- beta_au 使用 `uev_excl` 后再 `uev_min`；
+- jump 使用 `build_jump_eu`/`build_jump_au` 和 blocked/real child 的 max。
+
+因此未完成 eventuality persistence 不能仅由 Gamma persistence 得到，还需要一个“key 在两个 talt children 都存在”的 lemma，以及 talt fairness。
+
+5. 真正的逻辑问题：talt fairness 尚未由 active code 建立
+
+`alternate_choice_or` 只提供单步 branch choice。必须使用 `sgu_trail_eq` 证明 count_occ parity 的演化。当前没有活动 `infinite_alt_fairness`。
+
+6. 真正的逻辑问题：virtual successor 的公式对应不完整
+
+`virtual_target_of_spec` 只提供 `loop_target`。虽然 loop_target 中有 `eqset (t_G y) (fst h)`，但需要额外结合 `eqset (fst h) (s_G c)` 才能传递具体 eventuality membership。当前没有活动 lemma 完成这一组合。
+
+7. 需要确认但不一定是 bug：marked/closed branch
+
+proper 包含 `mrk_all_false`，但 valid_run 仅定义为 psgu chain；没有单独的 open-path predicate。若每个路径节点都带有 `proper` 证明，则可使用 mrk_all_false；若只给 valid_run，则不能自动排除 marked/closed branch。
+
+8. 需要确认：proper_beta_upward 未被 proper_upward 使用
+
+`proper_beta_upward` 在 proper.v:178-183 定义，但 proper_upward 的 talt 分支没有引用它。若该定义原本 intended to encode marking propagation，则当前 active invariant 可能不完整。是否需要修改定义，还是只需额外 theorem，当前无法从代码确认。
+
+9. History level 与 depth 不一致
+
+temporary_jump_child 新 history level 是：
+
+S (length (s_H s))
+
+这表示 history stack level，不是 `t_d`。当前没有活动 theorem 证明两者相等或单调对应。该问题会影响从 highest core node 推出 UEV level 下界。
+
+10. `proper` 没有 history_levels_ok 字段
+
+seqt.v 有 `history_levels_ok` 及相关 theorem，但 proper record 只包含：
+
+proper_history_numbering
+history_numbering_positive
+history_numbering_unique
+
+如果 persistence proof 需要 `history_entry_at_level_unique`，应先证明：
+
+Lemma proper_history_levels_ok :
+  forall x, proper x -> history_levels_ok (t_H x).
+
+当前未找到该 lemma。状态：NOT VERIFIED。
+
+11. EU/AU 的具体结论
+
+EU：beta2 明确传递 `enext (eunt phi psi)`，jump child 通过 `unenext` 提取；这一机制在定义层面存在，但路径级 unfulfilled persistence 尚未验证。
+
+AU：beta2 明确传递 `anext (aunt phi psi)`，jump child 通过 `unanext` 提取；但 UEV 的 `uev_excl` 使 AU 比 EU 需要额外 exclusion-preservation argument。
+
+最终判断：
+
+- expansion definitions 已完整存在；
+- semantics-level alpha/beta and jump child lemmas 多数已 Qed；
+- path-level formula persistence、active UEV child monotonicity、talt fairness 和 virtual-target preservation 仍缺失；
+- 注释中的 `unful_persist` 是有价值的旧证明草稿，但不能作为 verified result；
+- 完成 persistence 的最小关键工作是把旧 proof 重写到 active `urun`/`u_node` 类型，并补齐 talt fairness、Gamma preservation、UEV key preservation 和 virtual successor correspondence。
+
+======================================================================
+附录：注释版 unful_persist 的完整 proof body（未验证）
+======================================================================
+
+来源：unravel.v:1930-2066。下面是当前文件注释块中的原始 proof 结构；其中使用的 `unravel`、`tree_dest_with_eqns`、`proper_unravel`、`unravel_child` 等名称在当前 active infinite-run API 中不可直接使用。
+
+Lemma unful_persist :
+  forall i phi psi, In (unt phi psi) (t_G (unravel i)) ->
+  (forall j, j >= i -> ~ In psi (t_G (unravel j))) ->
+  forall j, j >= i -> (In (unt phi psi) (t_G (unravel j)) \/
+  In (and phi (next (unt phi psi))) (t_G (unravel j)) \/
+  In (next (unt phi psi)) (t_G (unravel j))).
+Proof.
+  intros i phi psi Hin Hnful. apply induction_from_rank;
+  try now left. intros j jgei IHj.
+  pose proof (proper_unravel j) as px.
+  remember (unravel j) as x eqn:Hequj. apply eq_sym in Hequj.
+  tree_dest_with_eqns x; try rename phi0 into xi; simpl in Hprin; try clear Heqset.
+  - pose proof (False_ind _ : ~ t_isloop (talpha c fs xi)) as Hnlpuj.
+    rewrite <- Hequj in Hnlpuj.
+    pose proof (unravel_child Hnlpuj) as Hch.
+    rewrite Hequj in Hch. rewrite Hch.
+    destruct IHj as [IHj|[IHj|IHj]].
+    + left. unfold t_G. rewrite Heqsec.
+      simpl. right. right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+    + destruct (nnf_eqdec (and phi (next (unt phi psi))) xi)
+      as [Heq|Hneq].
+      * right. right. unfold t_G. rewrite Heqsec. simpl.
+        right. left. rewrite <- Heq. simpl. reflexivity.
+      * right. left. unfold t_G. rewrite Heqsec. simpl.
+        right. right. fold (t_G x).
+        apply in_in_remove; assumption.
+    + right. right. unfold t_G. rewrite Heqsec.
+      simpl. right. right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+  - pose proof (False_ind _ : ~ t_isloop (tbeta1 c fs xi)) as Hnlpuj.
+    rewrite <- Hequj in Hnlpuj.
+    pose proof (unravel_child Hnlpuj) as Hch.
+    rewrite Hequj in Hch. rewrite Hch.
+    destruct IHj as [IHj|[IHj|IHj]].
+    + destruct (nnf_eqdec (unt phi psi) xi)
+      as [Heq|Hneq].
+      * pose proof (Hnful _ (Nat.le_le_succ_r _ _ jgei)) as H.
+        contradict H. rewrite Hch.
+        unfold t_G. rewrite Heqsec. simpl. left. rewrite <- Heq.
+        simpl. reflexivity.
+      * left. unfold t_G. rewrite Heqsec. simpl.
+        right. fold (t_G x).
+        apply in_in_remove; assumption.
+    + right. left. unfold t_G. rewrite Heqsec. simpl.
+      right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+    + right. right. unfold t_G. rewrite Heqsec.
+      simpl. right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+  - pose proof (False_ind _ : ~ t_isloop (tbeta2 c fs xi)) as Hnlpuj.
+    rewrite <- Hequj in Hnlpuj.
+    pose proof (unravel_child Hnlpuj) as Hch.
+    rewrite Hequj in Hch. rewrite Hch.
+    destruct IHj as [IHj|[IHj|IHj]].
+    + destruct (nnf_eqdec (unt phi psi) xi)
+      as [Heq|Hneq].
+      * right. left. unfold t_G. rewrite Heqsec.
+        simpl. left. rewrite <- Heq. simpl. reflexivity.
+      * left. unfold t_G. rewrite Heqsec. simpl.
+        right. fold (t_G x).
+        apply in_in_remove; assumption.
+    + right. left. unfold t_G. rewrite Heqsec. simpl.
+      right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+    + right. right. unfold t_G. rewrite Heqsec.
+      simpl. right. fold (t_G x).
+      apply in_in_remove; try assumption.
+      intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+  - pose proof (False_ind _ : ~ t_isloop (talt c1 c2 fs xi)) as Hnlpuj.
+    rewrite <- Hequj in Hnlpuj.
+    pose proof (unravel_child Hnlpuj) as Hch.
+    rewrite Hequj in Hch. destruct Hch as [Hch|Hch].
+    + rewrite Hch. destruct IHj as [IHj|[IHj|IHj]].
+      * destruct (nnf_eqdec (unt phi psi) xi)
+        as [Heq|Hneq].
+        -- pose proof (Hnful _ (Nat.le_le_succ_r _ _ jgei)) as H.
+           contradict H. rewrite Hch.
+           unfold t_G. rewrite Heqsec1. simpl. left.
+           rewrite <- Heq. simpl. reflexivity.
+        -- left. unfold t_G. rewrite Heqsec1. simpl.
+           right. fold (t_G x).
+           apply in_in_remove; assumption.
+      * right. left. unfold t_G. rewrite Heqsec1.
+        simpl. right. fold (t_G x).
+        apply in_in_remove; try assumption.
+        intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+      * right. right. unfold t_G. rewrite Heqsec1.
+        simpl. right. fold (t_G x).
+        apply in_in_remove; try assumption.
+        intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+    + rewrite Hch. destruct IHj as [IHj|[IHj|IHj]].
+      * destruct (nnf_eqdec (unt phi psi) xi)
+        as [Heq|Hneq].
+        -- right. left. unfold t_G. rewrite Heqsec2.
+           simpl. left. rewrite <- Heq. simpl. reflexivity.
+        -- left. unfold t_G. rewrite Heqsec2. simpl.
+           right. fold (t_G x).
+           apply in_in_remove; assumption.
+      * right. left. unfold t_G. rewrite Heqsec2.
+        simpl. right. fold (t_G x).
+        apply in_in_remove; try assumption.
+        intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+      * right. right. unfold t_G. rewrite Heqsec2.
+        simpl. right. fold (t_G x).
+        apply in_in_remove; try assumption.
+        intro Hctr. contradict (eq_ind_r _ Hprin Hctr).
+  - pose proof (False_ind _ : ~ t_isloop (tjump c fs)) as Hnlpuj.
+    rewrite <- Hequj in Hnlpuj.
+    pose proof (unravel_child Hnlpuj) as Hch.
+    rewrite Hequj in Hch. rewrite Hch.
+    destruct IHj as [IHj|[IHj|IHj]].
+    + apply (sc_no_beta (state_has_sc px I)) in IHj.
+      contradict IHj. exact I.
+    + apply (sc_no_alpha (state_has_sc px I)) in IHj.
+      contradict IHj. exact I.
+    + left. unfold t_G. rewrite Heqsec. simpl.
+      fold (t_G x). apply in_next_in_unnext.
+      assumption.
+  - pose proof (I : t_isloop (tloop fs)) as Hlpuj.
+    rewrite <- Hequj in Hlpuj.
+    destruct (unravel_loop_target Hlpuj) as [_ [_ [_ Heqset]]].
+    destruct IHj as [IHj|[IHj|IHj]].
+    + apply (sc_no_beta (state_has_sc px I)) in IHj.
+      contradict IHj. exact I.
+    + apply (sc_no_alpha (state_has_sc px I)) in IHj.
+      contradict IHj. exact I.
+    + left. apply (eqset_in_iff Heqset).
+      apply in_next_in_unnext. rewrite Hequj.
+      assumption.
+  Qed.
+
+附录说明：该 proof 的核心是对每个 ptree constructor 做 induction，并在 `Hnful` 下排除 eventuality fulfilment branch；但它依赖旧的 `unravel`、旧 constructor `tloop`、旧 `next`/`unt` 记号以及注释中的 preservation lemmas。它必须改写后才能用于当前 active `urun` API。

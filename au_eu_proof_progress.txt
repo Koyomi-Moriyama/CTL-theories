@@ -1,0 +1,314 @@
+AU/EU fulfilment proof progress
+日期：2026-12-03
+分支：feature/ctl-fulfilment
+项目/Git 根目录：/home/hatano_kokoro/CTL1_3/RTL Editing/RAJED-reasoning-about-judgements-entailments-and-deductions-main/Verified-tableaux-for-LTL/theories
+
+1. 最终验证状态
+
+AU: VERIFIED。
+  unravel.v:1701 au_fulfilment，以 Qed 完成。
+  forall Tl, gproper (l_root Tl) -> forall r, valid_run r ->
+  forall i phi psi, In (aunt phi psi) (t_G (u_node (r i))) ->
+  exists k, i <= k /\ In psi (t_G (u_node (r k))).
+
+EU: VERIFIED。
+  unravel.v:2132 eu_fulfilment，以 Qed 完成。
+  forall Tl (gpt : gproper (l_root Tl)) u phi psi,
+  In (eunt phi psi) (t_G (u_node u)) ->
+  exists r, run_from u r /\ eu_selected gpt (eunt phi psi) r /\
+    exists k, In psi (t_G (u_node (r k))).
+  witness 是实际构造的 eu_run，不是假定 eventuality 已实现。
+  unravel.v:2095 eu_selected_fulfilment 另给任意起始索引 i 的版本。
+  不声称任意 valid_run 都 fulfil EU。
+
+整理后的 unravel.v: VERIFIED。
+  实际源文件 2194 行；所有活动证明闭合，无未解决 Goal。
+  当前工作区 Rocq 编译成功。
+  独立构建目录中的 unravel.vo 目标编译成功。
+  rocqchk LTLTab.unravel 成功，输出 Modules were successfully checked。
+
+全项目构建：BLOCKED（既存下游接口迁移错误）。
+  make -k -j2 all 实际执行，退出码 2。
+  AU/EU 证明没有剩余 Goal；未完成的是下游旧 LTL 模块迁移与完整 CTL model/soundness。
+  本报告不把全项目、Hintikka 或模型语义正确性标记为 VERIFIED。
+
+2. 工具链和初始状态
+
+显式使用 /home/hatano_kokoro/.opam/rocq-9.1/bin/rocq：
+  The Rocq Prover, version 9.1.0, compiled with OCaml 4.14.2。
+默认 PATH 中 coqc 是 Coq 8.18.0，未用于本次验证。
+初始目录的已有 .vo 是 8.18 格式，不能作为 Rocq 9.1 的验证证据。
+首个实际源码错误：utils.v 原第 17 行引用不存在的
+  Arith_prebase.le_n_0_eq_stt。
+随后 semantics.v:282、309 引用不存在的 Arith_prebase.lt_S_n_stt。
+已用等价的 lia 算术证明修复以上三个位置，定理 statement 未改。
+
+任务开始时 unravel.v 有用户未提交修改；以当时工作区为基线保存到
+/tmp/ctl-fulfilment-baseline，而不是回退到 Git HEAD。
+已保留全部原有活动声明以及五份用户研究 TXT。
+原活动代码没有 Admitted/Axiom/Parameter。
+旧注释含两个 Admitted，以及过时的 unt/next/tloop/unravel 证明，不属于活动结果。
+prune.v 的既存 Abort 仍在原文件中；未新增或依赖它。
+
+3. 已验证证明结构
+
+有限性/recurrence：
+  每个配置的 u_in_root 保证节点属于 all_nodes (l_root Tl)。
+  finite_infinite_choice 给出有限节点集中的无限重复节点。
+  eventually_only_recurring 给出有限前缀之后所有访问节点都无限重复。
+  非 jump 步严格减小 tree_size，因此每个后缀都会到达 jump；
+  jump 的真实及虚拟后继都是 core，继而存在无限重复 core。
+
+Fairness：
+  sgu_trail_eq 精确更新访问次数；相邻两次访问同一 talt 的计数差为 1。
+  alternate_choice 的奇偶翻转推出两个分支都无限访问。
+  未添加 fairness 字段或额外公平性公理。
+
+Gamma：
+  until_pending 同时覆盖 aunt/eunt 原式、and phi (next theta)、next theta。
+  pending_alpha / pending_beta1 / pending_beta2 共用于 AU 和 EU。
+  AU 的所有真实及 virtual jump 后继保留 theta。
+  EU 在 eu_choose 选中的 EX 后继上保留 theta。
+  所有证明使用当前 anext/enext 和 D_rule identity 定义。
+
+History/blocker：
+  history_matching_unique 仅由 regular.nodup_H 推出同一 Gamma 的 entry 唯一。
+  blocker_level_eq_virtual_target_level 对齐 l_looper witness 与 blocker witness。
+  get_blocked_jump_contains 和 blocked_lookup_aligned 把同一 witness 接到 UEV 算法。
+  jump_child_history_shape 给出真实 child 的 history 长度恰比 parent 多 1。
+  未修改 regular、proper、ltree、l_looper；未假定额外 history 排序不变量。
+
+AU 全局下界：
+  minimum_history_recurring_core 参数化 Gamma predicate，选择“无限重复、
+  是 core、Gamma 包含本 eventuality”的节点中 history 最短者。
+  au_recurring_uev_lower_bound 对有限 ptree 做结构归纳：
+  unary 规则复制 child UEV；talt 用已证 fairness 得到两支下界并取 uev_min；
+  beta_au 的 uev_excl 只在 key 不同于 principal 时保留 key，若相同则
+  无限访问 fulfil 分支与永不出现 psi 矛盾。
+  真实 jump 用 real_children_max；virtual jump 用 blocker/target level 和
+  blocked_children_max 的下界。
+  最后最小 core 的 UEV >= length(core.H)，但其真实 jump 父节点由
+  jump_real_child_uev_bound 给出 UEV <= length(parent.H) = length(core.H)-1。
+  得到矛盾。没有假设 virtual target 位于 source 的某个固定子树中。
+
+EU 策略和全局下界：
+  eu_candidate theta s 的 Gamma 为 theta :: unanext (s_G s)。
+  若 blocked，eu_target 取相应 virtual_target_of；否则取
+  find_real_jump_child 返回的真实 child，与 jump_succ_value 完全一致。
+  choose_node 在 futr_list 中定位配置，eu_choose_valid 保证 psgu。
+  eu_choose_enumerated 保证存在 choose_futr_at 索引可取得同一配置。
+  eu_run 构造无限 witness，eu_run_valid / eu_run_selected 均已验证。
+  eu_target_spec 证明真实分支值等于所选 child 的 uev_lookup，虚拟分支值
+  等于 target 的 history 长度。EU 归纳使用这些等式及 build_jump_eu，
+  不使用 AU 的最大值传播作为替代。
+  末尾与 AU 共用真实 jump child 的严格 history 上下界矛盾。
+
+4. valid_run 与模型路径的边界
+
+两个最终定理的完整签名均含 Tl 和 gproper (l_root Tl)；valid_run 并非
+独立于合法 tableau 的无条件结论。uconfig 自带节点属于 root 的证明。
+valid_run 中的一个索引是一条 tableau 展开边，可能是 alpha/beta，
+因此不能直接把每个索引当成 CTL 的一次时间跃迁。
+
+新增 state_step 把有限个 nonjump_step 与恰好一个 jump 合并为一条边。
+run_nonjump_prefix、valid_run_state_step、state_step_target_core、
+state_step_total 已编译并经 kernel 检查：每个 run 后缀都有这种有限压缩步，
+压缩后继是合法 core，state_step 关系是 total。
+
+这些接口可供后续模型构造使用，但尚未实现最终 Kripke valuation、
+饱和区段标签、任意模型路径的提升定理及全公式 truth lemma。
+尤其 psi 可能在 jump 前已被 alpha/beta 展开并从 Gamma 删除；模型标签
+需要保留整个饱和区段出现的公式，不能只用最后 jump 的 Gamma。
+本次 fulfilment 定理证明用户要求的“最终出现 psi”，不是直接证明
+semantics.force 的 AU/EU 全部语义（后者还包含此前各状态满足 phi）。
+这些属于下一阶段 Hintikka/model correctness 的连接工作，没有假称已完成。
+
+5. 缺失的外部研究代码
+
+已搜索当前项目、/home/hatano_kokoro/CTL1_3 的 .v/.txt 和可读的 /tmp。
+run_has_infinitely_recurring_node、highest_recurring_core_local、
+infinite_alt_fairness_local、au_unfulfilled_gamma_persistence_local3、
+au_unfulfilled_state_anext_local3、subtree_history_level_lower_bound_local4、
+history_matching_unique_local6、virtual_step_blocked_level_local6、
+proper_jump_au_virtual_uev_lower_bound_local6，以及 local5 证明源码未找到。
+报告中的名称不作为已验证证明使用；本次新增结果是依当前活动定义独立证明，
+不是声称恢复了缺失源码。jump_real_child_uev_bound 原已存在且保留。
+选用 minimum-history 方法，未引入一套重复的 highest-recurring-core 证明。
+未使用不存在的 proper_jump_au_from_blocked_local；新引理显式区分 xi 与 theta。
+
+6. 构建命令与实际结果
+
+工作区依赖按拓扑顺序使用：
+  /home/hatano_kokoro/.opam/rocq-9.1/bin/rocq compile \
+    -w -deprecated-missing-stdlib -R . LTLTab FILE.v
+通过：utils.v, nnf.v, closure.v, seqt.v, semantics.v, fml.v,
+      ptree.v, proper.v, unravel.v。
+最终 unravel.v 编译退出码 0。
+
+完整验证在不含原有 .vo 的目录 /tmp/ctl-fulfilment-validation 中进行。
+复制当前全部 .v 后，以 Rocq 9.1 bin 为 PATH 首项运行：
+  rocq dep -R . LTLTab *.v
+  rocq makefile -R . LTLTab *.v -o Makefile
+  make -k -j2 all 'COQEXTRAFLAGS=-w -deprecated-missing-stdlib'
+  make unravel.vo 'COQEXTRAFLAGS=-w -deprecated-missing-stdlib'
+  rocqchk -R . LTLTab LTLTab.unravel
+结果依次为：依赖生成成功；Makefile 生成成功；全构建 exit 2；
+unravel 目标 exit 0；kernel check exit 0。
+首次全构建暴露新增路径压缩接口的归纳 tactic 问题，已修正后重新运行
+make -k -j2 all；最终错误列表中不再有 unravel.v。
+
+最终全构建错误（均在任务基线中存在）：
+  size.v:310   temporary_jump_child_R 不存在。
+  rules.v:42   filler 的 z <=/ x 被旧证明当作 z </ x 使用。
+  traverse.v:25 旧 nat 状态索引不匹配 world M。
+  hintikka.v:26 builder 的 {} 语法无效；后续仍含旧 next/unt API。
+  prune.v:69   已不存在的 tbeta constructor。
+  tableau.v   依赖上述失败模块，无法构建；源中仍含旧 s_d/s_c/t_isloop API。
+没有通过注释掉这些模块、伪造 .vo、修改构建目标或增加公理来声称全项目通过。
+这些模块的整体迁移超出本次 fulfilment 所需修改范围，保持原样并报告。
+
+日志：
+  /tmp/ctl-fulfilment-validation/build-final.log
+  /tmp/ctl-fulfilment-validation/unravel-target.log
+  /tmp/ctl-fulfilment-validation/kernel-check.log
+  /tmp/ctl-fulfilment-validation/assumptions.txt
+  /tmp/ctl-fulfilment-validation/dependencies.txt
+/tmp 是本次验证工作目录；重启或清理后日志可能不保留，本文记录了命令和错误。
+
+7. 公理与证明完整性
+
+Print Assumptions au_fulfilment 和 eu_fulfilment 均仅输出：
+  Classical_Prop.classic : forall P : Prop, P \/ ~ P。
+这是项目原已导入的 Classical 依赖。proof_irrelevance 由该经典库导出，
+最终 theorem 没有额外的 choice / functional extensionality / 自定义 axiom。
+无新增 Admitted、admit、Axiom、Parameter、Abort。
+新证明均 Qed。原有用于计算 witness 的 Defined 保持原样，不掩盖证明义务。
+没有通过等价于 fulfilment 的假设绕过最终证明；EU 的 eu_selected 是已实现
+策略的逐步等式，并由 eu_run_selected 构造验证。
+校验原活动声明名称集合：删除数 0。
+git diff --check 通过。
+
+8. 全部本次新增声明的位置
+
+以下同时列出新定义和已验证引理，便于跳转；原有 UEV 辅助引理不冒充新增成果。
+unravel.v:915  recurring
+unravel.v:918  run_node_proper
+unravel.v:921  run_node_finite
+unravel.v:925  finite_infinite_choice
+unravel.v:943  run_has_infinitely_recurring_node
+unravel.v:952  nonrecurring_eventually_absent
+unravel.v:959  eventually_only_recurring
+unravel.v:977  recurring_successor
+unravel.v:990  run_eventually_jump
+unravel.v:1007  jump_step_core
+unravel.v:1016  run_has_recurring_core
+unravel.v:1031  least_nat_witness
+unravel.v:1043  trail_count_step
+unravel.v:1052  trail_count_interval
+unravel.v:1066  recurring_next_visit
+unravel.v:1078  trail_count_consecutive_visits
+unravel.v:1092  even_successor_flip
+unravel.v:1101  infinite_alt_fairness
+unravel.v:1125  until_formula
+unravel.v:1127  until_next
+unravel.v:1129  until_pending
+unravel.v:1134  pending_alpha
+unravel.v:1149  pending_beta1
+unravel.v:1165  pending_beta2
+unravel.v:1180  pending_nonjump_child
+unravel.v:1198  pending_jump_next
+unravel.v:1208  temporary_child_anext
+unravel.v:1217  real_jump_candidate
+unravel.v:1226  virtual_step_Gamma
+unravel.v:1236  au_pending_step
+unravel.v:1251  au_unfulfilled_gamma_persistence
+unravel.v:1261  au_unfulfilled_state_anext
+unravel.v:1272  history_matching_unique
+unravel.v:1288  get_blocked_jump_contains
+unravel.v:1305  blocker_level_eq_virtual_target_level
+unravel.v:1318  nonjump_child_history_equal
+unravel.v:1328  jump_child_history_shape
+unravel.v:1477  uev_lookup_complete
+unravel.v:1489  uev_lower
+unravel.v:1492  uev_min_lower
+unravel.v:1507  uev_excl_other_lookup
+unravel.v:1516  option_max_lower_left
+unravel.v:1519  option_max_lower_right
+unravel.v:1523  real_children_max_lower_bound
+unravel.v:1535  blocked_children_max_lower_bound
+unravel.v:1546  jump_au_value_blocked_lower_bound
+unravel.v:1555  build_jump_au_contains
+unravel.v:1567  proper_jump_au_lower
+unravel.v:1579  proper_jump_au_virtual_uev_lower_bound
+unravel.v:1598  au_next_step
+unravel.v:1611  recurring_in_root
+unravel.v:1614  recurring_proper
+unravel.v:1617  recurring_unary_child
+unravel.v:1625  minimum_history_recurring_core
+unravel.v:1640  au_recurring_uev_lower_bound
+unravel.v:1701  au_fulfilment
+unravel.v:1735  eu_candidate
+unravel.v:1740  real_jump_children
+unravel.v:1743  eu_target
+unravel.v:1751  eu_candidate_in
+unravel.v:1759  find_real_jump_child_sound
+unravel.v:1768  find_real_jump_child_exists
+unravel.v:1778  get_blocked_jump_in_history
+unravel.v:1787  blocked_lookup_sound
+unravel.v:1797  blocked_lookup_exists
+unravel.v:1806  blocked_lookup_aligned
+unravel.v:1818  blocked_lookup_unblocked
+unravel.v:1830  eu_target_in_next_nodes
+unravel.v:1847  eu_target_spec
+unravel.v:1904  choose_node
+unravel.v:1910  choose_node_valid
+unravel.v:1918  choose_node_matches
+unravel.v:1933  eu_choose
+unravel.v:1939  eu_choose_valid
+unravel.v:1945  eu_choose_target
+unravel.v:1952  eu_run
+unravel.v:1955  eu_run_valid
+unravel.v:1958  eu_choose_enumerated
+unravel.v:1964  eu_selected
+unravel.v:1967  eu_run_selected
+unravel.v:1970  eu_chosen_next
+unravel.v:1979  eu_pending_step
+unravel.v:1992  eu_unfulfilled_gamma_persistence
+unravel.v:2004  eu_unfulfilled_state_enext
+unravel.v:2016  build_jump_eu_contains
+unravel.v:2027  proper_jump_eu_lower
+unravel.v:2043  eu_recurring_uev_lower_bound
+unravel.v:2095  eu_selected_fulfilment
+unravel.v:2132  eu_fulfilment
+unravel.v:2147  nonjump_step
+unravel.v:2150  state_step
+unravel.v:2154  run_nonjump_prefix
+unravel.v:2169  valid_run_state_step
+unravel.v:2181  state_step_target_core
+unravel.v:2187  state_step_total
+
+9. 本地 .v 依赖（由 Rocq dep 生成）
+
+closure.v <- nnf.v
+fml.v <- nnf.v, semantics.v, utils.v
+hintikka.v <- closure.v, nnf.v, proper.v, ptree.v, semantics.v, seqt.v, utils.v
+nnf.v <- (仅标准库)
+proper.v <- closure.v, nnf.v, ptree.v, semantics.v, seqt.v, utils.v
+prune.v <- ptree.v
+ptree.v <- closure.v, nnf.v, semantics.v, seqt.v, utils.v
+rules.v <- closure.v, nnf.v, proper.v, ptree.v, semantics.v, seqt.v, utils.v
+semantics.v <- nnf.v, seqt.v, utils.v
+seqt.v <- closure.v, nnf.v, utils.v
+size.v <- closure.v, nnf.v, seqt.v, utils.v
+tableau.v <- closure.v, fml.v, hintikka.v, nnf.v, proper.v, ptree.v, rules.v, semantics.v, seqt.v, traverse.v, unravel.v, utils.v
+traverse.v <- closure.v, nnf.v, proper.v, ptree.v, semantics.v, seqt.v, utils.v
+unravel.v <- closure.v, nnf.v, proper.v, ptree.v, semantics.v, seqt.v, utils.v
+utils.v <- (仅标准库)
+
+10. 剩余任务
+
+AU/EU fulfilment：无剩余 Goal。
+最小后续工程任务：先修复上列独立编译错误，再迁移 rules/tableau/hintikka 的
+旧 LTL 接口；沿 state_step 建立饱和区段标签和 Kripke 路径提升，证明 phi
+在目标 psi 前的状态满足条件，并完成 Hintikka/truth lemma。
+未推送或提交 Git；所有成果保存在 feature/ctl-fulfilment 工作区。

@@ -279,7 +279,7 @@ Search (imply_to_and).
       exact prS_i. intros k. specialize (H (S k)). intros forphi2.
       destruct H as [i H]. assumption. destruct H as [Hlt Hphi1].
       destruct i as [| i0]. rewrite si0 in Hphi1. try contradiction.
-      exists i0. split. apply (Arith_prebase.lt_S_n_stt) in Hlt. assumption.
+      exists i0. split. lia.
       assumption.
     + split. specialize (kc w). destruct kc as [si pr]. 
       specialize (H si pr 0). destruct pr as [pr0 pri].
@@ -306,7 +306,7 @@ Search (imply_to_and).
       destruct i as [|i0]. destruct H as [ le0sk forphi1]. 
       simpl in forphi1. try contradiction.
       exists i0. destruct H as [Si0leSk forphi1].
-      split. apply (Arith_prebase.lt_S_n_stt) in Si0leSk. assumption.
+      split. lia.
       simpl in forphi1. assumption.
       (*edit mark*)
   - intro H. destruct phi; try contradiction;

@@ -1,0 +1,582 @@
+traverse.v 阻塞分析与建议修改方案
+核对日期：2026-12-07
+分支：feature/ctl-fulfilment
+目录：/home/hatano_kokoro/CTL1_3/RTL Editing/RAJED-reasoning-about-judgements-entailments-and-deductions-main/Verified-tableaux-for-LTL/theories
+
+本次只读核对源码、重新编译到 /tmp，并生成本 TXT。没有修改任何 .v 文件。
+下面“当前活动源码”是磁盘文件的逐行摘录；“建议草案”没有写入工程，也没有作为
+已验证结果报告。行号对应本次磁盘版本，后续编辑会使行号变化。
+
+一、结论：确有接口矛盾，另有独立的语义证明义务
+
+第一个确定阻塞位于 proper.v:1337–1360 的 filler / t_info / open_info / status。
+完整树的 filler 被要求用于每一个递归子树，导致：
+  filler rt -> t_H rt = []
+  open_info s -> s_H s = []
+但真实 Jump child 每次都会压入一条 history，必定不为空。
+因此任何真实 Jump child 都无法返回现有 Open；可满足 child 又不能合法返回 Closed。
+
+这不是缺一个 tactic：
+traverse.v:23、:34、:301、:376、:657 已有编译通过的证明，最后一条证明当前指定类型
+的 total Jump status 函数不存在。这个结论无需新增公理。
+
+此外，marked 结果如何证明 parent Gamma 不可满足，仍是独立的未完成义务。
+这里必须区分：
+  filler 接口矛盾：已经证明不可能。
+  marked 的语义桥：尚未证明；没有据此断言所有合理版本都不成立。
+
+二、对应的活动定义
+
+ptree.v:154 定义 desceq，:166 记作 <=/。
+x <=/ y 表示 x 是 y 的后代或等于 y。
+因此 x <=/ y /\ y <=/ rt 表示 y 在 x 到 rt 的祖先链上。
+
+
+【当前活动源码 proper.v:1318–1323】
+1318: Definition core_node (y rt : ptree) : Prop :=
+1319:   exists p,
+1320:     p <=/ rt /\
+1321:     t_isjump p /\
+1322:     is_child y p.
+1323: 
+
+
+【当前活动源码 proper.v:1337–1363】
+1337: Definition filler (rt : ptree) :=
+1338:   forall (x : ptree) (h : list nnf * nat),
+1339:     x <=/ rt ->
+1340:     In h (t_H x) ->
+1341:     { y : ptree |
+1342:         x <=/ y /\
+1343:         y <=/ rt /\
+1344:         core_node y rt /\
+1345:         eqset (t_G y) (fst h) /\
+1346:         length (t_H y) = snd h }.
+1347: 
+1348: 
+1349: Definition t_info (x : ptree) (s : doseqt) :=
+1350:   { filx : filler x |
+1351:       gproper x /\ t_dose x = s }.
+1352: 
+1353: 
+1354: Definition open_info (s : doseqt) :=
+1355:   { x & t_info x s }.
+1356: 
+1357: 
+1358: Inductive status (s : doseqt) :=
+1359:   | open   : open_info s -> status s
+1360:   | closed : unsatable (s_G s) -> status s.
+1361: 
+1362: Arguments open [s].
+1363: Arguments closed [s].
+
+t_info 强制携带 filler x；open_info 是这样的树和信息的 dependent pair。
+Closed 则必须携带 unsatable (s_G s)，不是普通的失败标志。
+
+三、filler 为什么强制 root history 为空
+
+令 filler rt 的参数 x := rt。
+若 h ∈ t_H rt，必须返回 y，满足：
+  rt <=/ y /\ y <=/ rt /\ core_node y rt。
+有限树中的双向后代关系强制 y = rt。
+于是 core_node rt rt 意味着存在 p：
+  p <=/ rt，并且 rt 是 p 的直接 child。
+有限树不可能让根成为自己子树中某个节点的 child；tree_size 的严格递减给出矛盾。
+
+这个结论甚至不需要 proper rt。增加 regular、UEV 或 numbering 的普通引理不能修复它。
+下面是完整的现有活动证明：
+
+
+【当前活动源码 traverse.v:9–37】
+9: Lemma desceq_size_le : forall x y, x <=/ y -> tree_size x <= tree_size y.
+10: Proof.
+11:   intros x y [H| ->]; [pose proof (desc_lt_tree_size H); lia|lia].
+12: Qed.
+13: 
+14: Lemma core_root_impossible : forall rt, ~ core_node rt rt.
+15: Proof.
+16:   intros rt [p [Hp [_ Hchild]]].
+17:   pose proof (desceq_size_le Hp).
+18:   pose proof (child_lt_tree_size Hchild). lia.
+19: Qed.
+20: 
+21: (** The existing filler is closed under its own root. Consequently an open
+22:     proof object cannot represent a recursive sequent with inherited history. *)
+23: Lemma filler_root_history_empty : forall rt, filler rt -> t_H rt = [].
+24: Proof.
+25:   intros rt F. destruct (t_H rt) as [|h hs] eqn:HH; [reflexivity|].
+26:   destruct (F rt h (desceq_refl) (ltac:(rewrite HH; now left)))
+27:     as [y [Hry [Hyr [Hcore _]]]].
+28:   assert (rt = y).
+29:   { destruct Hry as [Hry|Hry]; [|assumption].
+30:     pose proof (desc_lt_tree_size Hry). pose proof (desceq_size_le Hyr). lia. }
+31:   subst y. exfalso. exact (core_root_impossible Hcore).
+32: Qed.
+33: 
+34: Lemma open_info_history_empty : forall s, open_info s -> s_H s = [].
+35: Proof.
+36:   intros s [x [F [_ Hs]]]. rewrite <- Hs. exact (filler_root_history_empty F).
+37: Qed.
+
+四、真实 Jump child 为什么必然触发矛盾
+
+temporary_jump_child 根据 EX obligations 生成多个候选；没有 EX 时，也为 AX obligations
+生成一个 serial successor 候选。每个候选都将自己的 Gamma 以新 level 压入 history。
+
+
+【当前活动源码 seqt.v:417–436】
+417: Definition temporary_jump_child (s : doseqt) : list doseqt :=
+418:   match unenext (s_G s) with
+419:   | [] =>
+420:       let Gchild := unanext (s_G s) in
+421:       [{|
+422:         s_G := Gchild;
+423:         s_H := (Gchild, S (length (s_H s))) :: s_H s;
+424:         s_R := s_R s
+425:       |}]
+426:   | L =>
+427:       map
+428:         (fun phi =>
+429:           let Gchild := phi :: unanext (s_G s) in
+430:           {|
+431:             s_G := Gchild;
+432:             s_H := (Gchild, S (length (s_H s))) :: s_H s;
+433:             s_R := s_R s
+434:           |})
+435:         L
+436:   end.
+
+
+【当前活动源码 seqt.v:508–518】
+508: Definition jump_child_blocked
+509:   (parent child : doseqt) : bool :=
+510:   if get_blocker_G (s_G child) parent then
+511:     true
+512:   else
+513:     false.
+514: 
+515: Definition jump_child (s : doseqt) : list doseqt :=
+516:   filter
+517:     (fun child => negb (jump_child_blocked s child))
+518:     (temporary_jump_child s).
+
+
+【当前活动源码 seqt.v:561–571】
+561: Lemma temporary_jump_child_history_shape : forall parent child,
+562:   In child (temporary_jump_child parent) ->
+563:   s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+564: Proof.
+565:   intros parent child Hchild.
+566:   unfold temporary_jump_child in Hchild.
+567:   destruct (unenext (s_G parent)) as [|phi L].
+568:   - simpl in Hchild. destruct Hchild as [Hchild | []]. subst child. reflexivity.
+569:   - apply in_map_iff in Hchild.
+570:     destruct Hchild as [psi [Hchild _]]. subst child. reflexivity.
+571: Qed.
+
+jump_child 只过滤 blocked 候选，不会清空被保留 child 的 history。
+所以真实 child 总满足：
+  s_H child = (s_G child, S(length(s_H parent))) :: s_H parent。
+即使 parent history 原本是 []，child history 仍然非空。
+
+以下矛盾已经正式证明：
+
+
+【当前活动源码 traverse.v:293–306】
+293: Lemma real_child_history_nonempty : forall parent child,
+294:   In child (jump_child parent) -> s_H child <> [].
+295: Proof.
+296:   intros parent child Hin.
+297:   pose proof (@temporary_jump_child_history_shape parent child (@jump_child_In_temporary parent child Hin)) as HH.
+298:   rewrite HH. discriminate.
+299: Qed.
+300: 
+301: Lemma real_child_open_impossible : forall parent child,
+302:   In child (jump_child parent) -> open_info child -> False.
+303: Proof.
+304:   intros parent child Hin Hopen.
+305:   apply (@real_child_history_nonempty parent child Hin), (open_info_history_empty Hopen).
+306: Qed.
+
+结果不只是“parent 最后构造 Open 时卡住”：
+child_results (jump_child s) 中的可满足真实 child，连合法的 status 输入都无法产生。
+它既不能 Open，也不能有真实的 unsatisfiability proof 来构造 Closed。
+
+五、具体反例及 total Jump 函数不存在性
+
+令 p := var EmptyString，Gamma=[AX p]，history=[([p],1)]。
+
+
+【当前活动源码 traverse.v:326–330】
+326: Definition blocked_example_atom := var EmptyString.
+327: Definition blocked_example : doseqt :=
+328:   {| s_G := [anext blocked_example_atom];
+329:      s_H := [([blocked_example_atom], 1)];
+330:      s_R := [anext blocked_example_atom; blocked_example_atom] |}.
+
+该例子已经具备以下活动证明：
+  traverse.v:332 blocked_example_regular
+  traverse.v:341 blocked_example_well_formed
+  traverse.v:344 blocked_example_state
+  traverse.v:352 blocked_example_principal
+  traverse.v:357 blocked_example_no_real_children
+
+唯一候选 Gamma 是 [p]，与 history 中 [p] 匹配，故所有候选被 blocked，真实 child list=[]。
+
+这里“合法”精确指上述接口前提。没有额外声称该反例已从某棵给定完整 tableau 的根
+沿具体递归轨迹到达。若未来增加真实 ancestor context，需要另外证明那个不变量，
+不能认为当前 well_formed_seqt 已经包含它。
+
+Gamma 确实可满足：取一个世界 tt、自环和恒真的原子赋值，AX p 成立，且存在无限路径。
+
+
+【当前活动源码 traverse.v:366–380】
+366: Definition blocked_example_model : kripke :=
+367:   {| world := unit; kseq := fun _ _ => True; val := fun _ _ => True |}.
+368: 
+369: Lemma blocked_example_satisfiable : satable (s_G blocked_example).
+370: Proof.
+371:   exists blocked_example_model, tt. split.
+372:   - intros []. exists (fun _ => tt). split; [reflexivity|intro; exact I].
+373:   - intros phi [<-|[]]. intros v Hstep. exact I.
+374: Qed.
+375: 
+376: Theorem blocked_example_no_status : status blocked_example -> False.
+377: Proof.
+378:   apply satisfiable_inherited_history_no_status; [discriminate|apply blocked_example_satisfiable].
+379: Qed.
+380: 
+
+所以 Open 因非空 history 不可能，Closed 因可满足性不可能。
+
+更强的定位证据：traverse.v:631 blocked_example_node_gproper 已证明该例子的
+jump_node 是 unmarked 且 gproper；但 traverse.v:644 同时证明它没有 filler。
+因此缺的不是几个 properness 字段。
+
+
+【当前活动源码 traverse.v:644–665】
+644: Lemma blocked_example_node_no_filler :
+645:   filler (jump_node blocked_example [] (anext blocked_example_atom)) -> False.
+646: Proof.
+647:   intro F. pose proof (filler_root_history_empty F) as Hempty. discriminate.
+648: Qed.
+649: 
+650: Definition blocked_example_results : child_results (jump_child blocked_example).
+651: Proof. rewrite blocked_example_no_real_children. exact results_nil. Defined.
+652: 
+653: (** There cannot be a total function with the requested current status
+654:     interface, even for well-formed states and correctly typed child results.
+655:     This theorem diagnoses the interface; it is not a rule-correctness theorem
+656:     proved under an impossible precondition. *)
+657: Theorem no_total_jump_status_rule :
+658:   (forall s, well_formed_seqt s -> state_conditions s ->
+659:    forall xi, nnf_isjump xi -> In xi (s_G s) ->
+660:    child_results (jump_child s) -> status s) -> False.
+661: Proof.
+662:   intro run. apply blocked_example_no_status.
+663:   exact (run blocked_example blocked_example_well_formed blocked_example_state
+664:     (anext blocked_example_atom) I (or_introl eq_refl) blocked_example_results).
+665: Qed.
+
+no_total_jump_status_rule 的意思是：
+给定任何声称对上述 well-formed state、next principal 和 child results 总能返回 status
+的函数，把这个空 child list 的反例交给它，就导出 False。
+
+它排除的是这个具体接口，不是 CTL tableau 方法本身。
+更合适的局部递归接口仍是可研究的实现方向。
+
+六、目前已经实现的模块与 pending 的含义
+
+Alpha（traverse.v:116）和 Beta（:243）已经完成当前 dependent status 的组合。
+它们证明“有合法 child status 时可以组合”，不代表递归算法已能产生所有 child 输入。
+
+Jump 已完成：
+  :269 aggregate_children：任意长度列表聚合、sequent 对齐及 child gproper。
+  :287 closed_real_child_closes_parent：真实 child 不可满足蕴含 parent 不可满足。
+  :387 jump_raw_uev：复用 build_jump_eu / build_jump_au。
+  :392 jump_uev：仅去除重复的同一 (formula,level) pair。
+  :443 jump_uev_keys：key 唯一。
+  :451 jump_uev_eqset：去重前后 eqset。
+  :477 jump_markb_spec：计算判定与 jump_should_mark 等价。
+  :493 jump_node_upward：满足当前 proper_upward。
+  :547 / :567 jump_node_proper / jump_node_gproper：未标记时的节点正确性。
+
+真实 child Closed 能关闭 parent，依据 semantics.v:570 sat_jump_child 及
+:670 unsat_jump_child_exists：当前 jump_child 中每个候选都是 Gamma 要求的某种
+successor obligation。这不是“随意探索某条路径失败就关闭 parent”。
+
+
+【当前活动源码 traverse.v:582–613】
+582: Definition jump_propagate (s : doseqt) (cs : list ptree) (xi : nnf)
+583:   (Hwf : well_formed_seqt s) (Hsc : state_conditions s)
+584:   (Hxi : nnf_isjump xi) (Hin : In xi (s_G s))
+585:   (Hd : map t_dose cs = jump_child s) (Hcs : Forall gproper cs) :
+586:   {gproper (jump_node s cs xi)} +
+587:   {t_mrk (jump_node s cs xi) = true /\ jump_should_mark (jump_node s cs xi) cs}.
+588: Proof.
+589:   destruct (jump_markb s cs) eqn:Hmark.
+590:   - right. split; [exact Hmark|]. apply jump_node_marking. exact Hmark.
+591:   - left. now apply jump_node_gproper.
+592: Defined.
+593: 
+594: (** A pending jump retains an actual list of verified child trees. It does
+595:     not assert the missing root filler or turn the marked case into Closed.
+596:     This certificate is also usable with independently constructed gproper
+597:     subtrees whose inherited history prevents them from having open_info. *)
+598: Record pending_jump (s : doseqt) : Type := {
+599:   pending_nodes : list ptree;
+600:   pending_sequents : map t_dose pending_nodes = jump_child s;
+601:   pending_children_proper : Forall gproper pending_nodes
+602: }.
+603: Arguments pending_nodes {s} _.
+604: 
+605: Definition jump_rule_step (s : doseqt) (results : child_results (jump_child s)) :
+606:   status s + pending_jump s.
+607: Proof.
+608:   destruct (aggregate_children results) as [children|[bad [Hin Hclosed]]].
+609:   - right. exact {| pending_nodes := collected_nodes children;
+610:                    pending_sequents := collected_sequents children;
+611:                    pending_children_proper := collected_proper children |}.
+612:   - left. apply closed. exact (@closed_real_child_closes_parent s bad Hin Hclosed).
+613: Defined.
+
+两个接口没有伪造最终结果：
+  jump_rule_step : status s + pending_jump s
+  jump_propagate : {gproper node} + {marked /\ jump_should_mark node cs}
+
+pending 不是 Open；marked 证书不是 Closed。
+pending_jump_correct（traverse.v:615）给出 downward、upward、marking 以及未标记时
+gproper 的证明，但不凭空提供 filler。因此整个任务仍是 PARTIAL。
+
+七、marked 到不可满足性的独立缺口
+
+
+【当前活动源码 proper.v:185–199】
+185: Definition jump_has_large_uev (x : ptree) (cs : list ptree) : Prop :=
+186:   exists c psi i, In c cs /\ In psi (t_G c) /\ In (psi, i) (t_uev c) /\ i > length (t_H x).
+187: 
+188: Definition jump_should_mark (x : ptree) (cs : list ptree) : Prop := 
+189: existsb t_mrk cs = true \/ jump_has_large_uev x cs.
+190: 
+191: Definition proper_upward (x : ptree) : Prop := match x with
+192:   | talpha c _ _ => t_uev x = t_uev c /\ t_mrk x = t_mrk c
+193:   | tbeta1 c _ _ _ => (t_uev x) = (t_uev c)
+194:   | tbeta2 c _ _ _ => (t_uev x) = (t_uev c)
+195:   | talt c1 c2 beta_or _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2)) 
+196:   | talt c1 c2 beta_au _ phi => (t_uev x) = (uev_min (uev_excl phi (t_uev c1)) (t_uev c2))
+197:   | talt c1 c2 beta_eu _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2))
+198:   | tjump cs _ _ => (t_mrk x = true <-> jump_should_mark x cs) /\ eqset (t_uev x) (t_uev_jump x)
+199:   end.
+
+
+【当前活动源码 proper.v:211–220】
+211:   history_numbering_positive: forall G n, In (G, n) (t_H x) -> 0 < n;
+212:   history_numbering_unique: NoDup (map snd (t_H x));
+213:   proper_uev_keys : NoDup (map fst (t_uev x));
+214:   mrk_all_false : t_mrk x = false
+215:   }.
+216: 
+217: Definition dproper (x : ptree) := forall y, y </ x -> proper y.
+218: 
+219: Definition gproper (x : ptree) := proper x /\ dproper x.
+220: 
+
+jump_should_mark 是 child marking / UEV level 的结构条件。
+closed（proper.v:1360）需要 unsatable (s_G s)。二者没有自动转换。
+
+proper 含 mrk_all_false。因此 gproper child 不可能已经 marked。
+计算出的 parent 若 marked，它是尚未通过 proper 的中间节点。
+不能先假设 marked parent 已 proper，再利用 mrk_all_false 导出 False；那会变成空洞证明。
+
+一个需要研究的候选目标形状如下。
+【建议 statement；未编译，local_filler 是下节提出的新名称】
+
+  forall s cs xi,
+    well_formed_seqt s ->
+    state_conditions s ->
+    nnf_isjump xi -> In xi (s_G s) ->
+    map t_dose cs = jump_child s ->
+    Forall gproper cs ->
+    (forall c, In c cs -> local_filler c) ->
+    jump_markb s cs = true ->
+    unsatable (s_G s).
+
+这些前提是否足够，尚需证明。若还需要 UEV 的语义不变量、ancestor context 或关于
+递归探索的完备性条件，必须精确定义并证明这些条件由构造过程保持。
+不能把待证明结论直接加入假设。
+只修复 filler，并不能据此宣布这个语义桥也完成了。
+
+八、建议方案：分开“局部递归证书”和“完整树证书”
+
+建议保留现有全局 filler / status / looper / ltree，
+新增只负责解析子树内部新 history 的 local_filler。
+
+子树继承的 history，其来源可能位于子树外，应由外层 context 负责。
+子树返回后，parent 可以处理由自己引入的 core node。
+最终回到空 history 根时，必须恢复原来的完整 filler。
+
+【建议定义草案；未写入工程、未编译】
+
+  Definition local_filler (rt : ptree) :=
+    forall (x : ptree) (h : list nnf * nat),
+      x <=/ rt ->
+      In h (t_H x) ->
+      List.length (t_H rt) < snd h ->
+      { y : ptree |
+          x <=/ y /\
+          y <=/ rt /\
+          core_node y rt /\
+          eqset (t_G y) (fst h) /\
+          List.length (t_H y) = snd h }.
+
+新增 level 条件表示只解析进入当前子树之后引入的项。
+这种解释依赖实际 history shape 和 numbering 不变量，不能套用到任意乱序 history。
+
+  Definition recursive_open_info (s : doseqt) :=
+    { x : ptree &
+      { F : local_filler x | gproper x /\ t_dose x = s } }.
+
+  Inductive recursive_status (s : doseqt) :=
+  | recursive_open : recursive_open_info s -> recursive_status s
+  | recursive_closed : unsatable (s_G s) -> recursive_status s.
+
+这个类型保留 gproper 和真实的 Closed 语义，但中间 Open 不再冒充完整 loop resolver。
+必须补上以下桥接，才算保持最终目标，没有削弱原 status：
+
+【建议桥接 statement；尚未实现】
+
+  forall rt,
+    gproper rt ->
+    t_H rt = [] ->
+    local_filler rt ->
+    filler rt.
+
+gproper 保证每个 descendant 的 history level 正数；
+空 root history 的长度为 0，所以原 filler 要求的每个项都满足局部定义的新条件。
+
+  forall s,
+    s_H s = [] ->
+    recursive_status s ->
+    status s.
+
+Closed 分支复用原不可满足性；Open 分支通过上一条桥恢复原 filler。
+不能去掉 s_H s=[]：当前反例已经排除了任意非空 history 的无条件转换。
+
+九、具体修改位置和两条路线
+
+路线 A（推荐先验证）：保留基础接口，新增递归协议。
+  1. proper.v:1337–1360 不改，保留全局 filler / t_info / status。
+  2. 在 traverse.v 增加 local_filler / recursive_open_info / recursive_status。
+     以后若多个模块共用，可再放入 proper.v；不是一开始就必须改 proper.v。
+  3. traverse.v:94–253 新增或改用局部 Alpha/Beta 组合。
+     不能继续依赖 filler_parent 中 root history 必须为空的证明路线。
+  4. traverse.v:256–285 增加接收 recursive_status 的 child aggregation，
+     收集 local_filler，不再要求 child 的完整 filler。
+  5. traverse.v:582–626 复用现有 UEV/marking/properness 结果，
+     补局部 filler 合成和 marked 语义证明。
+  6. 证明空 history 根升级回原 status，并由全局 filler 产生合法 looper。
+
+这条路线可先只在 traverse.v 验证核心组合，但确实改变了递归调用协议。
+若坚持“每个递归输入输出必须逐字使用现有 status”，而不允许局部结果类型，
+no_total_jump_status_rule 已证明无法实现。
+这不是用一个较弱类型冒充完成：最终仍必须交付原 status / ltree 的完整要求。
+
+路线 B：若希望递归算法继续直接使用 status 名称，修改其内部 t_info。
+  1. proper.v:1337 保留全局 filler 原定义。
+  2. 新增 local_filler。
+  3. proper.v:1349–1352 的 t_info 改为携带 local_filler x。
+  4. 重写 traverse.v 内所有 t_info 构造和使用证明。
+  5. 把 open_info 当作完整 loop resolver 的调用点，增加空根升级桥。
+
+路线 B 改变公共 Open 的含义；不能只因修改后类型检查通过就说原完整正确性保留。
+必须完成根升级和下游检查。
+
+只读搜索显示 rules.v、tableau.v 也使用 status / t_info / filler，并含旧接口代码；
+搜索到引用不表示它们当前全部可编译。
+当前活动 looper/ltree 位于 proper.v:1380–1394；
+模型存在定理位于 hintikka.v:723。
+这次没有修改任何上述文件，也没有尝试对接 driver。
+
+十、局部接口需要的最小证明任务
+
+1. Alpha / unary Beta / talt：
+   parent 与 child history 相同，阈值相同。
+   将 child witness 的祖先/后代/core 关系提升到 parent。
+   talt 根据目标节点所在的实际 child 分支选择证明。
+
+2. Jump：
+   每个真实 child c 满足
+     t_H c = (t_G c, S(length(s_H s))) :: s_H s。
+   parent 负责的 history 项 h，在 c 的子树内分两类：
+     snd h > length(t_H c)：用 child local_filler。
+     snd h = length(t_H c)：证明 h 就是 c 压入的项，取 witness y=c。
+   连接到 parent Jump 后，c 才成为这个 parent 子树中的 core node。
+
+   第二类不能只比较数字就猜测 Gamma 相等。
+   要证明 history 项继承并使用 numbering/uniqueness，确认其 Gamma 对齐。
+
+【建议 Jump 组合 statement；尚未编译】
+
+  forall s cs xi,
+    well_formed_seqt s ->
+    map t_dose cs = jump_child s ->
+    Forall gproper cs ->
+    (forall c, In c cs -> local_filler c) ->
+    local_filler (jump_node s cs xi).
+
+local_filler 返回 Type 内的构造性 witness。收集条件应写
+  forall c, In c cs -> local_filler c
+而不要直接写 Forall local_filler cs，后者要求谓词值在 Prop，类型不匹配。
+
+3. 完整根：
+   证明 local_filler + gproper + empty root history -> filler。
+   再用 blocked_candidate 找到 history h，用 filler 选 witness，建立原 loop_target，
+   构造原 looper。不能改变 virtual target 的祖先方向。
+
+4. Marked：
+   单独处理第七节语义桥。如出现额外不变量缺口，应证明其保持性，
+   不能以新局部接口存在为由跳过它。
+
+十一、哪些快捷“修复”不可取
+
+  - 清空真实 child history：破坏 blocking 与 UEV level 的意义。
+  - 随意反向 <=/：改变 loop_target 的祖先关系。
+  - 只把 filler 中 x <=/ rt 改成 x </ rt：更深节点仍会携带来源在子树外的 history，
+    而且根本身的 history 被直接跳过；不能认为这样就恢复完整解析。
+  - 从 t_info 删除 filler 后直接宣称能构造 ltree：尚无全局 loop resolver。
+  - 把 pending 当 Closed，或把 jump_should_mark 当 unsatable。
+  - 假设 marked parent 已 proper，再用 mrk_all_false 矛盾关闭。
+  - 恢复 proper.v:1237 / :1280 附近注释中的旧 filler 并当成现有已验证接口。
+    它们是非活动旧代码，不能与 :1337 的活动定义混用。
+  - 为本接口阻塞修改已经验证的 AU/EU fulfilment 或 model_existence；
+    当前发现并不要求弱化那些 theorem。
+
+十二、核验结果和复现命令
+
+本次重新使用 Rocq 9.1 编译 traverse.v，退出码 0；产物在 /tmp/traverse.vo。
+
+cd /tmp
+/home/hatano_kokoro/.opam/rocq-9.1/bin/rocq compile \
+  -w -deprecated-missing-stdlib \
+  -R '/home/hatano_kokoro/CTL1_3/RTL Editing/RAJED-reasoning-about-judgements-entailments-and-deductions-main/Verified-tableaux-for-LTL/theories' LTLTab \
+  -Q /tmp LTLTab -o /tmp/traverse.vo \
+  '/home/hatano_kokoro/CTL1_3/RTL Editing/RAJED-reasoning-about-judgements-entailments-and-deductions-main/Verified-tableaux-for-LTL/theories/traverse.v'
+
+本次重新 Check / Print Assumptions：
+  filler_root_history_empty       Closed under the global context
+  real_child_open_impossible      Closed under the global context
+  blocked_example_no_status      Closed under the global context
+  no_total_jump_status_rule       Closed under the global context
+  jump_propagate                  Closed under the global context
+  alpha_rule                     既有 Classical_Prop.classic
+  beta_rule                      既有 Classical_Prop.classic
+
+上一轮已通过 rocq check；本次没有将建议定义写入源码，也没有声称建议 theorem 已 VERIFIED。
+
+当前结论：
+  已验证结构传播与反例；完整 Jump 仍是 PARTIAL。
+  下一步先明确局部递归结果协议，再证明 history witness 组合及空根升级，
+  并独立解决 marked 到 unsatisfiable 的语义桥。
+  普通 tactic 修补不能消除已证的原接口矛盾。
+
+本次交付仅为这个 TXT；没有修改源码、基础定义或任何已验证 theorem statement。

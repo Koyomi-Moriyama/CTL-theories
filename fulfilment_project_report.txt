@@ -1,0 +1,707 @@
+CTL one-pass tableau fulfilment proof project report
+
+本报告基于当前工作区的只读检查。注意：git status 显示 unravel.v 已有用户未提交修改；本次没有修改任何源码文件。
+
+======================================================================
+A. Relevant Definitions
+======================================================================
+
+1. 无限路径配置
+
+文件：unravel.v:29
+
+Record uconfig : Type :=
+{
+  u_trail : list ptree;
+  u_node  : ptree;
+  u_in_root : u_node <=/ l_root Tl
+}.
+
+u_node 是当前 tableau 节点；u_trail 是此前访问过的节点列表；u_in_root 保证节点属于 root tableau 的 descendant。
+
+2. 后继分支选择
+
+文件：unravel.v:37
+
+Definition alternate_choice
+  (p : list ptree)
+  (x c1 c2 : ptree) :=
+  if even (count_occ ptree_eqdec p x)
+  then c1
+  else c2.
+
+文件：unravel.v:45
+
+Lemma alternate_choice_or :
+  forall p x c1 c2,
+    alternate_choice p x c1 c2 = c1 \/
+    alternate_choice p x c1 c2 = c2.
+
+证明状态：Qed。
+
+该定义通过 trail 中当前 talt 节点出现次数的 parity 选择 child。alternate_choice_or 只能证明选择了某个 child，不能证明两个 child 都无限次被选择。
+
+3. 实际后继关系 psgu
+
+文件：unravel.v:318
+
+Record psgu (prev curr : uconfig) : Prop :=
+{
+  sgu_trail_eq :
+    u_trail curr = u_trail prev ++ [u_node prev];
+
+  sgu_nonjump :
+    ~ t_isjump (u_node prev) ->
+    is_child (u_node curr) (u_node prev);
+
+  sgu_jump :
+    t_isjump (u_node prev) ->
+    is_child (u_node curr) (u_node prev) \/
+    virtual_step (x := u_node prev) (u_in_root prev) (u_node curr);
+
+  sgu_alt_choice :
+    forall c1 c2 bt fs phi,
+      u_node prev = talt c1 c2 bt fs phi ->
+      u_node curr =
+        alternate_choice
+          (u_trail prev)
+          (u_node prev)
+          c1 c2
+}.
+
+注意：活动 psgu 没有 fairness 字段。旧注释版本曾有 sgu_alt_le_twice，但不是活动代码。
+
+4. Virtual successor
+
+文件：unravel.v:250
+
+Definition virtual_step
+  (x : ptree)
+  (Hx : x <=/ l_root Tl)
+  (y : ptree) : Prop :=
+  exists c,
+    In c (temporary_jump_child (t_dose x)) /\
+    virtual_target_opt (x := x) Hx c = Some y.
+
+文件：unravel.v:170
+
+Definition virtual_target_of
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c) : ptree :=
+  proj1_sig (blocked_target Hx Hb).
+
+文件：unravel.v:57
+
+Definition blocked_target
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c)
+  : { y : ptree |
+      loop_target x c y (l_root Tl) } :=
+  l_looper Tl Hx Hb.
+
+文件：unravel.v:177
+
+Lemma virtual_target_of_spec :
+  forall (x : ptree)
+         (c : doseqt)
+         (Hx : x <=/ l_root Tl)
+         (Hb : blocked_candidate x c),
+    loop_target
+      x c
+      (virtual_target_of (x := x) (c := c) Hx Hb)
+      (l_root Tl).
+
+证明状态：Qed。
+
+5. 无限路径类型
+
+文件：unravel.v:930
+
+Definition urun : Type :=
+  nat -> uconfig.
+
+文件：unravel.v:933
+
+Definition valid_run
+  (r : urun) : Prop :=
+  forall n,
+    psgu (r n) (r (S n)).
+
+文件：unravel.v:938
+
+Definition run_from
+  (u : uconfig)
+  (r : urun) : Prop :=
+  r 0 = u /\ valid_run r.
+
+文件：unravel.v:981
+
+Definition infinite_unravelling
+  (u : uconfig) : urun -> Prop :=
+  fun r => run_from u r.
+
+6. 有限 tableau 节点集
+
+文件：ptree.v:437
+
+Fixpoint all_nodes (x : ptree) : list (ptree) :=
+  x ::
+  match x with
+  | talpha c _ _   => all_nodes c
+  | tbeta1 c _ _ _ => all_nodes c
+  | tbeta2 c _ _ _ => all_nodes c
+  | talt c1 c2 _ _ _ => all_nodes c1 ++ all_nodes c2
+  | tjump cs _ _       =>
+        ((fix all_nodes_jump (cs : list ptree) : list(ptree) :=
+            match cs with
+            | [] => []
+            | c :: cs' => all_nodes c ++ all_nodes_jump cs'
+            end) cs)
+  end.
+
+文件：ptree.v:457
+
+Theorem desceq_in_all_nodes (y : ptree) :
+  forall x, x <=/ y -> In x (all_nodes y).
+
+证明状态：Qed。
+
+因此由 u_in_root 可证明路径节点属于 all_nodes (l_root Tl)。但当前没有活动的 occ_inf 或 pigeonhole 引理。
+
+7. Core node
+
+文件：proper.v:1318
+
+Definition core_node (y rt : ptree) : Prop :=
+  exists p,
+    p <=/ rt /\
+    t_isjump p /\
+    is_child y p.
+
+8. Blocked candidate
+
+文件：proper.v:1326
+
+Definition blocked_candidate
+  (x : ptree) (c : doseqt) : Prop :=
+  t_isjump x /\
+  In c (temporary_jump_child (t_dose x)) /\
+  exists h,
+    In h (t_H x) /\
+    eqset (fst h) (s_G c).
+
+9. History filler
+
+文件：proper.v:1337
+
+Definition filler (rt : ptree) :=
+  forall (x : ptree) (h : list nnf * nat),
+    x <=/ rt ->
+    In h (t_H x) ->
+    { y : ptree |
+        x <=/ y /\
+        y <=/ rt /\
+        core_node y rt /\
+        eqset (t_G y) (fst h) /\
+        length (t_H y) = snd h }.
+
+这是 history entry 到 core node 的最接近定义，但当前 ltree 没有 filler 字段。
+
+10. Loop target
+
+文件：proper.v:1368
+
+Definition loop_target
+  (x : ptree) (c : doseqt)
+  (y rt : ptree) : Prop :=
+  exists h,
+    In h (t_H x) /\
+    eqset (fst h) (s_G c) /\
+    x <=/ y /\
+    y <=/ rt /\
+    core_node y rt /\
+    eqset (t_G y) (fst h) /\
+    length (t_H y) = snd h.
+
+11. Tableau loop resolver
+
+文件：proper.v:1381
+
+Definition looper (rt : ptree) :=
+  forall (x : ptree) (c : doseqt),
+    x <=/ rt ->
+    blocked_candidate x c ->
+    { y : ptree |
+        loop_target x c y rt }.
+
+文件：proper.v:1389
+
+Record ltree : Type :=
+{
+  l_root   : ptree;
+  l_looper : looper l_root
+}.
+
+12. History entry 构造
+
+文件：seqt.v:21
+
+Record doseqt : Set :=
+{
+  s_G : list nnf;
+  s_H : list ((list nnf * nat));
+  s_R : list nnf
+}.
+
+文件：seqt.v:29
+
+Fixpoint history_levels_ok (H : list (list nnf * nat)) : Prop :=
+  match H with
+  | [] => True
+  | (_, n) :: H' =>
+      n = S (length H') /\ history_levels_ok H'
+  end.
+
+文件：seqt.v:417
+
+Definition temporary_jump_child (s : doseqt) : list doseqt :=
+  match unenext (s_G s) with
+  | [] =>
+      let Gchild := unanext (s_G s) in
+      [{|
+        s_G := Gchild;
+        s_H := (Gchild, S (length (s_H s))) :: s_H s;
+        s_R := s_R s
+      |}]
+  | L =>
+      map
+        (fun phi =>
+          let Gchild := phi :: unanext (s_G s) in
+          {|
+            s_G := Gchild;
+            s_H := (Gchild, S (length (s_H s))) :: s_H s;
+            s_R := s_R s
+          |})
+        L
+  end.
+
+======================================================================
+B. Existing Lemmas
+======================================================================
+
+History:
+
+seqt.v:52
+
+Lemma history_level_positive : forall H G n,
+  history_levels_ok H -> In (G, n) H -> 1 <= n.
+
+seqt.v:63
+
+Lemma history_level_le_length : forall H G n,
+  history_levels_ok H -> In (G, n) H -> n <= length H.
+
+seqt.v:74
+
+Lemma history_levels_nodup : forall H,
+  history_levels_ok H -> NoDup (map snd H).
+
+seqt.v:88
+
+Lemma history_entry_at_level_unique : forall H n,
+  history_levels_ok H ->
+  1 <= n <= length H ->
+  exists! h, In h H /\ snd h = n.
+
+seqt.v:122
+
+Lemma history_lookup_level_sound : forall H n h,
+  history_lookup_level n H = Some h -> In h H /\ snd h = n.
+
+seqt.v:134
+
+Lemma history_lookup_level_complete : forall H n h,
+  history_levels_ok H -> In h H -> snd h = n ->
+  history_lookup_level n H = Some h.
+
+seqt.v:150
+
+Lemma history_lookup_level_exists : forall H n,
+  history_levels_ok H -> 1 <= n <= length H ->
+  exists h, history_lookup_level n H = Some h.
+
+seqt.v:160
+
+Lemma history_lookup_level_unique : forall H n h1 h2,
+  history_levels_ok H ->
+  history_lookup_level n H = Some h1 ->
+  history_lookup_level n H = Some h2 -> h1 = h2.
+
+以上 seqt.v 引理均以 Qed 完成。
+
+seqt.v:561
+
+Lemma temporary_jump_child_history_shape : forall parent child,
+  In child (temporary_jump_child parent) ->
+  s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+
+证明状态：Qed。
+
+Tableau finite-node lemmas:
+
+ptree.v:452
+
+Lemma all_nodes_self_in : forall x, In x (all_nodes x).
+
+ptree.v:457
+
+Theorem desceq_in_all_nodes (y : ptree) :
+  forall x, x <=/ y -> In x (all_nodes y).
+
+证明状态：均为 Qed。
+
+Unravelling lemmas:
+
+unravel.v:383
+
+Corollary jump_next_nodes_sound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (y : ptree),
+    t_isjump x ->
+    In y (jump_next_nodes (x := x) Hx) ->
+    is_child y x \/
+    exists c,
+      blocked_candidate x c /\
+      loop_target x c y (l_root Tl).
+
+unravel.v:525
+
+Lemma psgu_iff_next_nodes :
+  forall prev curr,
+    psgu prev curr <->
+    u_trail curr = u_trail prev ++ [u_node prev] /\
+    In (u_node curr) (next_nodes prev).
+
+unravel.v:617
+
+Lemma futr_list_spec :
+  forall u v,
+    In v (futr_list u) <-> psgu u v.
+
+unravel.v:624
+
+Lemma futr_list_nodup :
+  forall u,
+    NoDup (futr_list u).
+
+unravel.v:838
+
+Lemma futr_list_nonempty :
+  forall u,
+    futr_list u <> [].
+
+unravel.v:901
+
+Lemma choose_futr_at_spec :
+  forall u i,
+    psgu u (choose_futr_at u i).
+
+unravel.v:915
+
+Lemma choose_futr_at_complete :
+  forall u v,
+    psgu u v ->
+    exists i, choose_futr_at u i = v.
+
+以上均为活动代码中的 Qed 引理。
+
+UEV lemmas:
+
+unravel.v:996
+
+Lemma uev_lookup_sound :
+  forall (phi : nnf) (u : list (nnf * nat)) n,
+    uev_lookup phi u = Some n ->
+    In (phi, n) u.
+
+unravel.v:1013
+
+Lemma uev_min_source :
+  forall (f g : list (nnf * nat))
+         (theta : nnf) (k : nat),
+    In (theta, k) (uev_min f g) ->
+    exists n m,
+      In (theta, n) f /\
+      In (theta, m) g /\
+      k = Nat.min n m.
+
+unravel.v:1056
+
+Lemma uev_excl_no_key :
+  forall (theta : nnf) (u : list (nnf * nat)),
+    NoDup (map fst u) ->
+    forall k,
+      ~ In (theta, k) (uev_excl theta u).
+
+以上三个均为 Qed。
+
+当前目标引理：unravel.v:1090
+
+Lemma jump_real_child_uev_bound :
+  forall (cs : list ptree)
+         (fs : full_seqt)
+         (xi : nnf)
+         (c : ptree)
+         (theta : nnf)
+         (n : nat),
+    proper (tjump cs fs xi) ->
+    In c cs ->
+    In theta (t_G c) ->
+    In (theta, n) (t_uev c) ->
+    n <= length (t_H (tjump cs fs xi)).
+
+证明状态：Qed。
+
+======================================================================
+C. Missing Lemmas
+======================================================================
+
+以下名称均为建议名称。当前没有发现活动代码中存在等价的、已完成的引理。
+
+1. highest_recurring_core
+
+建议先定义：
+
+Definition occ_inf_node (r : urun) (x : ptree) : Prop :=
+  forall n, exists m, m >= n /\\ u_node (r m) = x.
+
+建议 statement：
+
+Lemma highest_recurring_core :
+  forall (r : urun),
+    valid_run r ->
+    exists xh,
+      (forall n, In (u_node (r n)) (all_nodes (l_root Tl))) /\\
+      occ_inf_node r xh /\\
+      core_node xh (l_root Tl) /\\
+      forall y,
+        occ_inf_node r y ->
+        core_node y (l_root Tl) ->
+        t_d xh >= t_d y.
+
+状态：NOT VERIFIED。
+
+2. history_core_correspondence
+
+建议 statement：
+
+Lemma history_core_correspondence :
+  forall (x : ptree) (h : list nnf * nat),
+    x <=/ l_root Tl ->
+    In h (t_H x) ->
+    exists y,
+      x <=/ y /\\
+      y <=/ l_root Tl /\\
+      core_node y (l_root Tl) /\\
+      eqset (t_G y) (fst h) /\\
+      length (t_H y) = snd h.
+
+这实际上需要 filler (l_root Tl)，而当前 ltree 没有 filler 字段。状态：NOT VERIFIED。
+
+3. infinite_alt_fairness
+
+建议 statement：
+
+Lemma infinite_alt_fairness_inf :
+  forall (r : urun) c1 c2 bt fs phi,
+    valid_run r ->
+    occ_inf_node r (talt c1 c2 bt fs phi) ->
+    occ_inf_node r c1 /\\ occ_inf_node r c2.
+
+需要使用 sgu_trail_eq 和 alternate_choice 的 parity，但当前没有现成 lemma。状态：NOT VERIFIED。
+
+4. unfulfilled_uev_persistence
+
+建议 statement：
+
+Lemma unfulfilled_uev_persistence :
+  forall (r : urun) i phi psi,
+    valid_run r ->
+    In (unt phi psi) (t_G (u_node (r i))) ->
+    (forall j, j >= i ->
+      ~ In psi (t_G (u_node (r j)))) ->
+    forall j, j >= i,
+      In (unt phi psi) (t_G (u_node (r j))) \/
+      In (and phi (next (unt phi psi)))
+         (t_G (u_node (r j))) \/
+      In (next (unt phi psi))
+         (t_G (u_node (r j))).
+
+unful_persist 和 unful_persist_in_state 只在注释代码中出现。状态：NOT VERIFIED。
+
+5. blocked_level_lower_bound
+
+建议 statement：
+
+Lemma blocked_level_lower_bound :
+  forall x c y xh,
+    x <=/ l_root Tl ->
+    blocked_candidate x c ->
+    loop_target x c y (l_root Tl) ->
+    core_node xh (l_root Tl) ->
+    xh <=/ y ->
+    length (t_H xh) <= length (t_H y).
+
+该结论不能仅由 temporary_jump_child_history_shape 得到，还需要 history entry 与 xh 的 correspondence。状态：NOT VERIFIED。
+
+6. au_fulfilment
+
+建议 statement：
+
+Lemma au_fulfilment :
+  forall (r : urun) i phi psi,
+    valid_run r ->
+    In (unt phi psi) (t_G (u_node (r i))) ->
+    exists k,
+      k >= i /\\
+      In psi (t_G (u_node (r k))).
+
+7. eu_fulfilment
+
+如果 AU/EU 都使用 unt constructor，可使用相同形式：
+
+Lemma eu_fulfilment :
+  forall (r : urun) i phi psi,
+    valid_run r ->
+    In (unt phi psi) (t_G (u_node (r i))) ->
+    exists k,
+      k >= i /\\
+      In psi (t_G (u_node (r k))).
+
+若需区分 EU，应增加：
+
+nnf_iseu (unt phi psi) = true
+
+当前 AU/EU fulfilment 主定理均未在活动代码中发现。
+
+======================================================================
+D. Proof Dependency Order
+======================================================================
+
+建议证明顺序：
+
+1. 用 u_in_root 和 desceq_in_all_nodes 证明路径节点属于有限 all_nodes tableau。
+
+2. 定义 occ_inf_node，并证明有限节点集上的无限路径存在无限重复节点。
+
+3. 使用 sgu_trail_eq 和 alternate_choice 证明 talt branch fairness。
+
+4. 证明 unfulfilled eventuality 的 formula/next persistence。
+
+5. 从无限重复节点中选出最高 recurring core node。
+
+6. 证明 UEV key 在无限重复节点中持续存在。
+
+7. 对真实 jump child 使用 jump_real_child_uev_bound。
+
+8. 对 blocked successor 使用 loop_target、history_core_correspondence 和 blocked_level_lower_bound。
+
+9. 用 mrk_all_false 导出 jump node marking contradiction。
+
+10. 完成 AU/EU fulfilment。
+
+======================================================================
+E. Potential Problems
+======================================================================
+
+1. History level 不等于 tableau depth
+
+temporary_jump_child 使用：
+
+S (length (s_H s))
+
+因此 history 中的 n 是 history stack level，不是 t_d。当前没有活动 lemma 证明：
+
+length (t_H x) = t_d x
+
+或者：
+
+t_d x <= length (t_H x)
+
+这会直接影响 blocked_level_lower_bound。
+
+2. proper 中没有 history_levels_ok 字段
+
+proper 只包含：
+
+proper_history_numbering
+history_numbering_positive
+history_numbering_unique
+
+没有直接包含 history_levels_ok (t_H x)。因此不能自动调用 history_entry_at_level_unique 或 history_lookup_level_exists。
+
+建议检查是否需要新增：
+
+Lemma proper_history_levels_ok :
+  forall x, proper x -> history_levels_ok (t_H x).
+
+状态：NOT VERIFIED。
+
+3. talt 没有活动 fairness lemma
+
+活动 psgu 只有 sgu_alt_choice。旧注释版本中曾出现 sgu_alt_le_twice，但该代码不是活动定义。
+
+4. 路径可能进入 virtual target
+
+sgu_jump 允许：
+
+is_child (u_node curr) (u_node prev) \/
+virtual_step (...) (u_node curr)
+
+所以不能把所有路径 step 都当成 is_child。真实 child 可用 jump_real_child_uev_bound；virtual target 必须使用 loop_target 和 history 相关引理。
+
+5. l_looper 只保证存在某个 loop target
+
+它没有保证 target 唯一，也没有保证 target 是最高 core node 或满足某个 level lower bound。因此 blocked successor 的 level 性质需要额外 theorem，或增强 looper specification。
+
+6. AU 的 uev_excl 会删除 key
+
+proper_upward 对 beta_au 使用：
+
+uev_min (uev_excl phi (t_uev c1)) (t_uev c2)
+
+uev_excl_no_key 只能证明 phi 被删除，不能证明其他 eventuality key 一定保留。talt beta_au 需要单独的 preservation lemma。
+
+7. beta_or/beta_eu 的 uev_min 需要 branch fairness
+
+uev_min_source 只能说明 key 来自两个 child。还需要结合实际选择和无限 branch fairness，证明 key 不会在无限路径上丢失。
+
+8. mrk_all_false 只能完成最后一步
+
+jump_real_child_uev_bound 已经处理真实 child；blocked successor 还没有对应的 bound lemma。
+
+9. fulfilment 主体仍在注释块中
+
+unravel.v:1390 到 unravel.v:2151 是大段注释代码。以下名称不能作为已完成 theorem 使用：
+
+occ_inf
+unravel_eve_all_occ_inf
+unravel_ex_occ_inf
+unravel_occ_inf_child
+unravel_occ_inf_loop
+unravel_occ_inf_proper
+unravel_occ_inf_anc
+unful_persist
+unful_persist_in_state
+unravel_ev_fulfilled
+
+总结：当前最重要的三个待确认结果是：
+
+proper_history_levels_ok
+history_core_correspondence
+blocked_level_lower_bound
+
+在这三个结果明确之前，不能可靠地从 length (t_H xh) 推出 blocked successor 的 UEV level 下界。

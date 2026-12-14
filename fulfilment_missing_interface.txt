@@ -1,0 +1,848 @@
+CTL one-pass tableau — missing interfaces for AU/EU Gamma persistence
+
+本文件是对当前 theories 目录的只读检查结果。活动代码和注释旧代码明确区分；注释块中的结果标记为 NOT VERIFIED，不能直接作为 Rocq 常量使用。
+
+======================================================================
+A. Exact Source Definitions
+======================================================================
+
+1. remove_nnf
+
+文件：nnf.v:29-31
+
+Definition erase_nnf := set_remove nnf_eqdec.
+Definition inter_nnf := set_inter nnf_eqdec.
+Definition remove_nnf := remove nnf_eqdec.
+
+`remove_nnf phi G` 使用 `nnf_eqdec` 从 G 中删除与 phi 相等的元素。
+
+项目中没有本地定义名为 `in_in_remove`。该标识符来自 Rocq/Coq 的 ListSet/List 库；项目在 utils.v 和 proper.v 中直接使用它。当前工作区未提供该库 theorem 的源代码，因此其精确库文件行号：NOT VERIFIED。
+
+项目中使用的典型形式是：
+
+apply in_in_remove; assumption.
+
+以及：
+
+apply in_remove in Hx.
+tauto.
+
+可确认的项目内 wrapper lemma 是：
+
+文件：utils.v:98-107
+
+Lemma eqset_cons_remove [a l] : In a l -> eqset l (a :: remove A_eqdec a l).
+Proof.
+intro H. split.
+- intros x Hx. destruct (A_eqdec x a) as [Heq|Hneq].
+  + now left.
+  + right. apply in_in_remove; assumption.
+- intros x Hx. destruct Hx as [Hx|Hx].
+  + rewrite <- Hx. assumption.
+  + apply in_remove in Hx. tauto.
+Qed.
+
+该 lemma 已以 Qed 完成，并且说明 remove 后除了 principal element 外，其余 membership 被保留。
+
+2. D_rule
+
+文件：seqt.v:404-415
+
+Definition D_rule (s : doseqt) : doseqt := s.
+
+Lemma D_rule_regular : forall s, regular s -> regular (D_rule s).
+Proof. intros s Hregular. exact Hregular. Qed.
+
+Lemma D_rule_H : forall s, s_H (D_rule s) = s_H s.
+Proof. reflexivity. Qed.
+
+Lemma D_rule_R : forall s, s_R (D_rule s) = s_R s.
+Proof. reflexivity. Qed.
+
+D_rule 是 identity，不改变 Gamma、history 或 R。
+
+3. proper_prinform
+
+文件：proper.v:19-26
+
+Definition proper_prinform (x : ptree) : Prop :=
+match x with
+| talpha _ _ phi => nnf_isalpha phi
+| tbeta1  _ _ _ phi => nnf_isbeta phi
+| tbeta2 _ _ _ phi => nnf_isbeta phi
+| talt _ _ _ _ phi => nnf_isbeta phi
+| tjump _ _ phi    => nnf_isjump phi
+end.
+
+它保证 tableau node 的 principal formula 与 node constructor 类型相容。
+
+4. proper_downward
+
+文件：proper.v:29-36
+
+Definition proper_downward (x : ptree) : Prop :=
+match x with
+| talpha c _ phi   => t_dose c = alpha_child phi (t_dose x)
+| tbeta1 c _ _ phi => t_dose c = beta1_child phi (t_dose x)
+| tbeta2 c _ _ phi => t_dose c = beta2_child phi (t_dose x)
+| talt c1 c2 _ _ phi   => t_dose c1 = beta1_child phi (t_dose x) /\  t_dose c2 = beta2_child phi (t_dose x)
+| tjump cs fs _ =>  map t_dose cs = jump_child (D_rule( t_dose x))
+end.
+
+5. state_conditions
+
+文件：seqt.v:663-666
+
+Record state_conditions (s : doseqt) : Prop :=
+{ sc_no_contra : forall n, In (var n) (s_G s) -> ~ In (neg n) (s_G s);
+  sc_no_alpha  : forall phi, In phi (s_G s) -> ~ nnf_isalpha phi;
+  sc_no_beta   : forall phi, In phi (s_G s) -> ~ nnf_isbeta phi }.
+
+这些条件用于证明 state/jump node 的 Gamma 中不能继续含有 alpha/beta principal formula。
+
+6. gproper and dproper
+
+文件：proper.v:217-219
+
+Definition dproper (x : ptree) := forall y, y </ x -> proper y.
+
+Definition gproper (x : ptree) := proper x /\ dproper x.
+
+活动的直接引理：proper.v:221-261
+
+Lemma child_proper : forall x, dproper x ->
+  forall [y], is_child y x -> proper y.
+
+Lemma child_dproper : forall x, dproper x ->
+  forall y, is_child y x -> dproper y.
+
+Lemma child_gproper : forall x, gproper x -> forall y, is_child y x -> gproper y.
+
+Lemma desceq_proper : forall x, gproper x ->
+  forall z, z <=/ x -> proper z.
+
+Lemma desc_dproper : forall x, dproper x ->
+  forall z, z </ x -> dproper z.
+
+Lemma desceq_dproper : forall x, dproper x ->
+  forall z, z <=/ x -> dproper z.
+
+以上五个 lemma 均为活动代码并以 Qed 完成。
+
+7. jump_only_atomic and proper record
+
+文件：proper.v:201-215
+
+Record proper (x : ptree) : Prop :=
+{ pfdownseqt   : regular (t_dose x);
+  has_prinform : forall phi, t_prinform x = Some phi -> In phi (t_G x);
+  prinform_ok  : proper_prinform x;
+  downward_ok  : proper_downward x;
+  upward_ok    : proper_upward x;
+  state_has_sc : t_isstate x -> state_conditions (t_dose x);
+  jump_only_atomic : t_isjump x -> forall phi, In phi (t_G x) -> nnf_isatomic phi \/ nnf_isjump phi;
+  proper_history_numbering: forall G n, In (G, n) (t_H x) -> 1 < n ->
+   exists G', In (G', n - 1) (t_H x);
+  history_numbering_positive: forall G n, In (G, n) (t_H x) -> 0 < n;
+  history_numbering_unique: NoDup (map snd (t_H x));
+  proper_uev_keys : NoDup (map fst (t_uev x));
+  mrk_all_false : t_mrk x = false
+  }.
+
+`jump_only_atomic` 是 proper record 的 field，不是独立 Definition：
+
+jump_only_atomic : t_isjump x -> forall phi, In phi (t_G x) ->
+  nnf_isatomic phi \/ nnf_isjump phi
+
+它不直接表达 eventuality preservation；它只限制 jump Gamma 中的 formulas 为 atomic 或 jump formula。
+
+8. t_isstate and t_isjump
+
+文件：ptree.v:56-60
+
+Definition t_isstate (t : ptree) : Prop :=
+  match t with
+  | tjump _ _ _  => True
+  | _         => False
+  end.
+
+文件：ptree.v:100-104
+
+Definition t_isjump (t : ptree) : Prop :=
+  match t with
+  | tjump _ _ _  => True
+  | _         => False
+  end.
+
+在当前项目中二者对 ptree constructor 的判定相同；`t_isstate` 是语义/命名上的 state predicate，`t_isjump` 是 jump predicate。
+
+9. nnf_isjump
+
+文件：nnf.v:114-119
+
+Definition nnf_isjump (phi : nnf) : Prop :=
+  match phi with
+  | enext _ => True
+  | anext _ => True
+  | _       => False
+  end.
+
+10. get_blocker_G
+
+文件：seqt.v:465-487
+
+Definition get_blocker : forall (D : list nnf) (H : list ( (list nnf) * nat)),
+  {h | In h H /\ eqset (fst h) D} +
+  {~ InA (@eqset nnf) D (map fst H)}.
+Proof.
+induction H as [|(L, d) H'].
+- now right.
+- destruct IHH' as [Hl|Hr].
+  * left. destruct Hl as [h Hh]. exists h. destruct Hh as [Hin Hsnd].
+    split; [now right|assumption].
+  * destruct (eqset_dec nnf_eqdec L D) as [Heq|Hneq].
+    + left. exists (L, d). split; [now left|tauto].
+    + right. simpl. intro Hin. inversion Hin.
+      -- contradict Hneq. apply eqset_sym. assumption.
+      -- contradiction.
+Defined.
+
+Definition get_blocker_G (D : list nnf) (s : doseqt) :
+  {L | In L (s_H s) /\ eqset (fst L) D} + {not_blocked_Gamma D s}.
+Proof.
+  destruct (get_blocker D (s_H s)) as [[L HL]|Hnin].
+  - left. exists L. assumption.
+  - right. assumption.
+Defined.
+
+`get_blocker_G` 是活动定义，证明状态为 Defined；它不是一个 theorem，而是一个带决定性结果的 sig+sum 函数。
+
+11. eqset
+
+文件：utils.v:60-89
+
+Definition eqset (l1 l2 : list A) : Prop := incl l1 l2 /\ incl l2 l1.
+
+Theorem eqset_in_iff (l l' : list A) :
+  eqset l l' -> (forall x, In x l <-> In x l').
+Proof.
+intros H x. split; apply H.
+Qed.
+
+Theorem eqset_dec (l1 l2 : list A) : {eqset l1 l2} + {~ eqset l1 l2}.
+
+证明状态：Defined。
+
+Theorem eqset_refl : forall l, eqset l l.
+Theorem eqset_sym : forall l l', eqset l l' -> eqset l' l.
+Theorem eqset_tran : forall l m n, eqset l m -> eqset m n -> eqset l n.
+
+三个 theorem 均为活动代码并以 Qed 完成。
+
+======================================================================
+B. Available Verified Lemmas
+======================================================================
+
+1. D_rule preservation
+
+文件：seqt.v:408-415
+
+Lemma D_rule_regular : forall s, regular s -> regular (D_rule s).
+
+Lemma D_rule_H : forall s, s_H (D_rule s) = s_H s.
+
+Lemma D_rule_R : forall s, s_R (D_rule s) = s_R s.
+
+证明状态：均为 Qed。
+
+2. Direct D_rule Gamma preservation
+
+当前没有找到已命名的 lemma，但由于：
+
+Definition D_rule (s : doseqt) : doseqt := s.
+
+可以直接证明：
+
+Lemma D_rule_G : forall s, s_G (D_rule s) = s_G s.
+Proof. reflexivity. Qed.
+
+这不是项目中现有的 lemma；上面是建议补充 statement，NOT VERIFIED as an existing project theorem。
+
+目标：
+
+forall s theta,
+  In (anext theta) (s_G s) ->
+  In (anext theta) (s_G (D_rule s)).
+
+可由 D_rule_G 或 identity reduction 直接证明，见 C 节。
+
+3. remove / non-principal preservation
+
+项目内可复用：
+
+文件：utils.v:98-107
+
+Lemma eqset_cons_remove [a l] : In a l -> eqset l (a :: remove A_eqdec a l).
+
+证明状态：Qed。
+
+此外，项目多处直接使用标准库的 `in_in_remove` 和 `in_remove`。未在当前 theories 文件中找到它们的本地定义；它们来自 imported ListSet/List 库。精确外部源行号：NOT VERIFIED。
+
+4. alpha/beta regularity
+
+文件：seqt.v:250-319
+
+Theorem alpha_child_pseqt [phi : nnf] (Hphi : nnf_isalpha phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (alpha_child phi (`ss)).
+
+Theorem beta1_child_pseqt [phi : nnf] (Hphi : nnf_isbeta phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (beta1_child phi (`ss)).
+
+Theorem beta2_child_pseqt [phi : nnf] (Hphi : nnf_isbeta phi)
+  (ss : rdoseqt) (Hin : In phi (s_G (`ss))) :
+    regular (beta2_child phi (`ss)).
+
+证明状态：均为 Qed。
+
+5. Formula decomposition and semantics
+
+文件：semantics.v:260-264
+
+Theorem force_alpha_iff :
+  kripke_complete M ->
+    forall [w phi], nnf_isalpha phi ->
+      (force M w phi <->
+      force M w (nnf_alpha1 phi) /\ force M w (nnf_alpha2 phi)).
+
+证明状态：Qed；源代码标注 Requires XM。
+
+文件：semantics.v:377-381
+
+Theorem force_beta_iff :
+    kripke_complete M ->
+    forall [w phi], nnf_isbeta phi ->
+      (force M w phi <->
+      force M w (nnf_beta1 phi) \/ force M w (nnf_beta2 phi)).
+
+证明状态：Qed。
+
+文件：semantics.v:362-375
+
+Lemma sat_alpha_child (KM : kripke_complete M):
+  forall [i phi s], nnf_isalpha phi ->
+  In phi (s_G s) -> sat M i (s_G s) ->
+    sat M i (s_G (alpha_child phi s)).
+
+证明状态：Qed；源代码标注 Requires XM。
+
+文件：semantics.v:531-547
+
+Lemma sat_beta_children (KM : kripke_complete M): forall [i phi s],
+  nnf_isbeta phi -> In phi (s_G s) -> sat M i (s_G s) ->
+    sat M i (s_G (beta1_child phi s)) \/
+    sat M i (s_G (beta2_child phi s)).
+
+证明状态：Qed。
+
+6. Next and jump Gamma lemmas
+
+文件：seqt.v:615-661
+
+Lemma in_unenext_in_enext [G] :
+  forall phi, In phi (unenext G) -> In (enext phi) G.
+
+Lemma in_unanext_in_anext [G] :
+  forall phi, In phi (unanext G) -> In (anext phi) G.
+
+Lemma in_enext_in_unenext [G] :
+  forall phi, In (enext phi) G -> In phi (unenext G).
+
+Lemma in_anext_in_unanext [G] :
+  forall phi, In (anext phi) G -> In phi (unanext G).
+
+证明状态：四个 lemma 均为 Qed。
+
+文件：seqt.v:539-559
+
+Lemma jump_child_In_iff : forall parent child,
+  In child (jump_child parent) <->
+  In child (temporary_jump_child parent) /\
+  candidate_unblocked (s_G child) parent.
+
+Lemma jump_child_In_temporary : forall parent child,
+  In child (jump_child parent) -> In child (temporary_jump_child parent).
+
+Lemma jump_child_candidate_unblocked : forall parent child,
+  In child (jump_child parent) ->
+  candidate_unblocked (s_G child) parent.
+
+证明状态：均为 Qed。
+
+文件：seqt.v:561-571
+
+Lemma temporary_jump_child_history_shape : forall parent child,
+  In child (temporary_jump_child parent) ->
+  s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+
+证明状态：Qed。
+
+7. UEV relevant lemmas
+
+文件：unravel.v:996-1088
+
+Lemma uev_lookup_sound :
+  forall (phi : nnf) (u : list (nnf * nat)) n,
+    uev_lookup phi u = Some n ->
+    In (phi, n) u.
+
+Lemma uev_min_source :
+  forall (f g : list (nnf * nat))
+         (theta : nnf) (k : nat),
+    In (theta, k) (uev_min f g) ->
+    exists n m,
+      In (theta, n) f /\
+      In (theta, m) g /\
+      k = Nat.min n m.
+
+Lemma uev_excl_no_key :
+  forall (theta : nnf) (u : list (nnf * nat)),
+    NoDup (map fst u) ->
+    forall k,
+      ~ In (theta, k) (uev_excl theta u).
+
+证明状态：均为 Qed。
+
+文件：unravel.v:1090-1134
+
+Lemma jump_real_child_uev_bound :
+  forall (cs : list ptree)
+         (fs : full_seqt)
+         (xi : nnf)
+         (c : ptree)
+         (theta : nnf)
+         (n : nat),
+    proper (tjump cs fs xi) ->
+    In c cs ->
+    In theta (t_G c) ->
+    In (theta, n) (t_uev c) ->
+    n <= length (t_H (tjump cs fs xi)).
+
+证明状态：Qed。
+
+8. Active versus commented UEV monotonicity
+
+以下 statement 都存在于 proper.v:804-968 的旧注释块中：
+
+Lemma uev_incl_child : forall x, proper x ->
+  forall y, is_child y x -> incl (t_uev x) (t_uev y).
+
+Lemma uev_monotone : forall x, gproper x ->
+  forall z, desc z x -> incl (t_uev x) (t_uev z).
+
+Corollary uev_not_nil_desc : forall x, gproper x ->
+  forall z, desc z x -> t_uev x <> [] -> t_uev z <> [].
+
+Theorem unt_only_uev : forall x, gproper x ->
+  forall xi, In xi (t_uev x) -> exists phi psi, xi = unt phi psi.
+
+状态：NOT VERIFIED as active; all are in comments.
+
+======================================================================
+C. D_rule and Gamma Preservation Analysis
+======================================================================
+
+1. D_rule 是 identity
+
+真实定义：
+
+Definition D_rule (s : doseqt) : doseqt := s.
+
+因此：
+
+s_G (D_rule s) = s_G s
+s_H (D_rule s) = s_H s
+s_R (D_rule s) = s_R s
+
+其中 H/R 已有：
+
+Lemma D_rule_H : forall s, s_H (D_rule s) = s_H s.
+Lemma D_rule_R : forall s, s_R (D_rule s) = s_R s.
+
+Gamma equality 没有已命名活动 lemma，但目标可直接完成：
+
+Lemma D_rule_G : forall s, s_G (D_rule s) = s_G s.
+Proof. reflexivity. Qed.
+
+这段是建议证明，不是当前已存在的项目 theorem。
+
+所请求的目标：
+
+forall s theta,
+  In (anext theta) (s_G s) ->
+  In (anext theta) (s_G (D_rule s)).
+
+可写成：
+
+Lemma D_rule_anext_preservation :
+  forall s theta,
+    In (anext theta) (s_G s) ->
+    In (anext theta) (s_G (D_rule s)).
+Proof.
+  intros s theta H.
+  exact H.
+Qed.
+
+因为 D_rule identity，Rocq 会将目标中的 `s_G (D_rule s)` reduction 为 `s_G s`。这不是逻辑阻塞。
+
+2. remove_nnf 对相关 formula 的影响
+
+`remove_nnf phi (s_G s)` 只删除与 principal `phi` 相等的 NNF formula。对任意 `xi <> phi`，应使用标准 ListSet lemma 证明：
+
+In xi (s_G s) -> In xi (remove_nnf phi (s_G s)).
+
+当前项目代码中通常通过：
+
+apply in_in_remove; assumption.
+
+完成该步骤。
+
+对 persistence 目标：
+
+eunt phi psi
+and phi (enext (eunt phi psi))
+enext (eunt phi psi)
+
+以及：
+
+aunt phi psi
+and phi (anext (aunt phi psi))
+anext (aunt phi psi)
+
+必须分别证明它们不等于当前 principal beta/alpha formula，或在 principal formula case 中使用对应的 beta branch head。
+
+3. proper_prinform 的用途
+
+如果当前 node 是 `tbeta1 c ... xi` 或 `tbeta2 c ... xi`，则：
+
+proper_prinform x
+
+给出 `nnf_isbeta xi`。如果当前 node 是 `talpha c ... xi`，则给出 `nnf_isalpha xi`。
+
+因此：
+
+- 对 EU/AU eventuality `eunt`/`aunt`，它们可以是 beta principal formula；
+- 对 `enext`/`anext`，它们不是 alpha/beta principal formula，因为 `nnf_isjump` 与 `nnf_isalpha`/`nnf_isbeta` 是不同分类；
+- 如果 persistence formula 与当前 principal formula 不相等，`remove_nnf` membership 保留；
+- 如果相等，则必须对 beta1/beta2 的具体 branch 进行 case analysis。
+
+4. state_conditions 的用途
+
+proper.v 的 proper record 提供：
+
+state_has_sc : t_isstate x -> state_conditions (t_dose x)
+
+state_conditions 中：
+
+sc_no_alpha : forall phi, In phi (s_G s) -> ~ nnf_isalpha phi
+sc_no_beta  : forall phi, In phi (s_G s) -> ~ nnf_isbeta phi
+
+这可以排除 state/jump Gamma 中仍含有未展开 alpha/beta principal formula 的情况。
+
+但 state_conditions 不直接说明 eventuality 未 fulfil，也不直接给出 UEV propagation。
+
+======================================================================
+D. Missing Lemmas
+======================================================================
+
+以下是使用当前项目真实名称的建议 statement。它们不是声称已经存在的 theorem。
+
+1. D_rule Gamma preservation
+
+Lemma D_rule_G : forall s,
+  s_G (D_rule s) = s_G s.
+
+Lemma D_rule_anext_preservation :
+  forall s theta,
+    In (anext theta) (s_G s) ->
+    In (anext theta) (s_G (D_rule s)).
+
+状态：前者可以 reflexivity，后者可直接使用前者；项目中没有同名 lemma。
+
+2. Generic non-principal Gamma persistence
+
+Lemma alpha_child_nonprincipal_in :
+  forall s phi xi,
+    In xi (s_G s) ->
+    xi <> phi ->
+    In xi (s_G (alpha_child phi s)).
+
+Lemma beta1_child_nonprincipal_in :
+  forall s phi xi,
+    In xi (s_G s) ->
+    xi <> phi ->
+    In xi (s_G (beta1_child phi s)).
+
+Lemma beta2_child_nonprincipal_in :
+  forall s phi xi,
+    In xi (s_G s) ->
+    xi <> phi ->
+    In xi (s_G (beta2_child phi s)).
+
+这些 statements 只依赖 remove_nnf；需要确认 `in_in_remove` 的标准库参数顺序。状态：NOT VERIFIED。
+
+3. Concrete eventuality branch membership
+
+Lemma eu_beta1_psi_in :
+  forall s phi psi,
+    In (eunt phi psi) (s_G s) ->
+    In psi (s_G (beta1_child (eunt phi psi) s)).
+
+Lemma eu_beta2_postponement_in :
+  forall s phi psi,
+    In (eunt phi psi) (s_G s) ->
+    In (and phi (enext (eunt phi psi)))
+      (s_G (beta2_child (eunt phi psi) s)).
+
+Lemma au_beta1_psi_in :
+  forall s phi psi,
+    In (aunt phi psi) (s_G s) ->
+    In psi (s_G (beta1_child (aunt phi psi) s)).
+
+Lemma au_beta2_postponement_in :
+  forall s phi psi,
+    In (aunt phi psi) (s_G s) ->
+    In (and phi (anext (aunt phi psi)))
+      (s_G (beta2_child (aunt phi psi) s)).
+
+这些可通过定义展开证明，但当前未找到活动、命名的等价 lemma。状态：NOT VERIFIED。
+
+4. Alpha expansion preservation for eventuality obligation
+
+Lemma alpha_child_preserves_eu_obligation :
+  forall s alpha phi psi xi,
+    In (eunt phi psi) (s_G s) ->
+    In (eunt phi psi) (s_G (alpha_child alpha s)) \/
+    In (and phi (enext (eunt phi psi)))
+      (s_G (alpha_child alpha s)) \/
+    In (enext (eunt phi psi))
+      (s_G (alpha_child alpha s)).
+
+Lemma alpha_child_preserves_au_obligation :
+  forall s alpha phi psi,
+    In (aunt phi psi) (s_G s) ->
+    In (aunt phi psi) (s_G (alpha_child alpha s)) \/
+    In (and phi (anext (aunt phi psi)))
+      (s_G (alpha_child alpha s)) \/
+    In (anext (aunt phi psi))
+      (s_G (alpha_child alpha s)).
+
+这两个 statement 需要 principal formula 不等于 eventuality，或在 principal equality 时对 alpha constructor case 排除。不能无条件声称成立；状态：NOT VERIFIED。
+
+5. Jump Gamma shape
+
+已有定义 temporary_jump_child 给出 child Gamma 的具体 shape，但缺少统一 theorem：
+
+Lemma temporary_jump_child_gamma_shape :
+  forall s child,
+    In child (temporary_jump_child s) ->
+    s_G child = unanext (s_G s) \/
+    exists theta,
+      In theta (unenext (s_G s)) /\
+      s_G child = theta :: unanext (s_G s).
+
+该 statement 可从 temporary_jump_child 定义和 `in_map_iff` 得到；当前未找到同名 theorem。
+
+6. AX preservation through D_rule/jump parent
+
+Lemma jump_parent_anext_preservation :
+  forall s theta,
+    In (anext theta) (s_G s) ->
+    In theta (unanext (s_G s)) \/
+    ~ In (anext theta) (s_G s).
+
+这个写法逻辑上冗余，实际需要的有用形式是：
+
+Lemma anext_to_unanext :
+  forall s theta,
+    In (anext theta) (s_G s) ->
+    In theta (unanext (s_G s)).
+
+该 lemma 已有等价的活动 lemma：
+
+Lemma in_anext_in_unanext [G] :
+  forall phi, In (anext phi) G -> In phi (unanext G).
+
+所以不应重复提出新的同义 lemma。
+
+7. Virtual successor Gamma membership
+
+当前 `loop_target` 活动定义位于 proper.v:1368-1378，并且包含 `eqset (t_G y) (fst h)` 与 `eqset (fst h) (s_G c)`。建议只补充组合 wrapper：
+
+Lemma loop_target_gamma_in :
+  forall x c y rt h theta,
+    loop_target x c y rt ->
+    In h (t_H x) ->
+    eqset (fst h) (s_G c) ->
+    eqset (t_G y) (fst h) ->
+    In theta (s_G c) ->
+    In theta (t_G y).
+
+最实际的证明会使用 `eqset_in_iff` 两次。该 lemma 当前不存在；状态：NOT VERIFIED。
+
+8. Formula persistence across ordinary ptree child
+
+建议：
+
+Lemma ordinary_child_eventuality_persistence :
+  forall x y theta,
+    proper x ->
+    is_child y x ->
+    (In theta (t_G x) ->
+     t_prinform x <> Some theta ->
+     In theta (t_G y)).
+
+该 statement 对 theta=eventuality/next obligation 仍需要 `nnf_isalpha`/`nnf_isbeta` 区分；不能直接假设所有 theta 都保留。状态：NOT VERIFIED。
+
+9. UEV propagation for beta_eu
+
+活动 `proper_upward` 定义为：
+
+t_uev (talt c1 c2 beta_eu fs phi) =
+  uev_min (t_uev c1) (t_uev c2)
+
+已有 `uev_min_source`：
+
+Lemma uev_min_source :
+  forall (f g : list (nnf * nat)) (theta : nnf) (k : nat),
+    In (theta, k) (uev_min f g) ->
+    exists n m,
+      In (theta, n) f /\
+      In (theta, m) g /\
+      k = Nat.min n m.
+
+建议 wrapper：
+
+Lemma beta_eu_uev_source :
+  forall c1 c2 fs phi theta k,
+    In (theta,k) (t_uev (talt c1 c2 beta_eu fs phi)) ->
+    exists n m,
+      In (theta,n) (t_uev c1) /\
+      In (theta,m) (t_uev c2) /\
+      k = Nat.min n m.
+
+这应可由 `proper` 的 `upward_ok` 和 `uev_min_source` 完成；当前未找到专门 theorem。
+
+10. UEV propagation for beta_au
+
+建议：
+
+Lemma beta_au_uev_source :
+  forall c1 c2 fs phi theta k,
+    In (theta,k) (t_uev (talt c1 c2 beta_au fs phi)) ->
+    exists n m,
+      In (theta,n) (uev_excl phi (t_uev c1)) /\
+      In (theta,m) (t_uev c2) /\
+      k = Nat.min n m.
+
+对于 theta=phi，第一 conjunct 不可能由 `uev_excl_no_key` 成立；因此必须说明 fulfilment branch 或第二 child 的情况。该 exclusion 是 AU proof 的真实逻辑分支，不只是缺 theorem。
+
+11. History ancestor monotonicity
+
+当前活动 proper.v 没有 active history monotonicity lemmas；在 proper.v:288-654 注释块中有旧 statements，例如：
+
+Lemma history_incl_child :
+  forall x y,
+    proper x ->
+    is_child y x ->
+    incl (t_H x) (t_H y).
+
+Lemma history_incl_desc :
+  forall x z,
+    gproper x ->
+    desc z x ->
+    incl (t_H x) (t_H z).
+
+Lemma history_length_le_child :
+  forall x y,
+    proper x ->
+    is_child y x ->
+    length (t_H x) <= length (t_H y).
+
+Lemma history_entry_preserved_to_ancestor :
+  forall x z G n,
+    gproper x ->
+    desc z x ->
+    In (G, n) (t_H z) ->
+    n <= length (t_H x) ->
+    In (G, n) (t_H x).
+
+这些 statement 都在注释块中，状态：NOT VERIFIED。
+
+活动 seqt.v 只有 `temporary_jump_child_history_shape` 以及 history_levels_ok 相关 lemma；不能把旧 history ancestor lemmas 当作当前可用接口。
+
+======================================================================
+E. Potential Logical Issues
+======================================================================
+
+1. D_rule 没有逻辑问题
+
+D_rule 明确是 identity。请求的 anext Gamma preservation 可直接证明；不存在 Gamma 改变或需要额外 semantic argument 的问题。
+
+2. remove_nnf 的 principal equality 是实际 case split
+
+对非 principal formula，remove_nnf 应保留 membership；但对当前 principal formula 必须使用 constructor-specific branch 事实。`proper_prinform` 只证明 principal formula 的分类，不能自动证明 eventuality/next obligation 不等于 principal formula。
+
+3. t_isstate 与 t_isjump 当前对 tjump 等价
+
+这是命名接口差异，不是逻辑错误，但 proof 中需要注意：`state_has_sc` 需要 `t_isstate x`，而 `jump_only_atomic` 需要 `t_isjump x`；对 `tjump` 都可由 reduction 得到 True。
+
+4. state_conditions 只排除 alpha/beta，不排除 eventuality
+
+它不能单独证明 AU/EU fulfilment branch 没被选，也不能单独证明 eventuality persistence。它只允许在 jump/state case 中排除仍未展开的 alpha/beta principal formulas。
+
+5. jump Gamma 的 proper_downward 使用 D_rule
+
+当前：
+
+map t_dose cs = jump_child (D_rule (t_dose x))
+
+因为 D_rule identity，这与 `jump_child (t_dose x)` 等价；但如果未来 D_rule 被改为真正的 tableau D-rule，所有 jump Gamma preservation proof 都必须重新检查。
+
+6. beta_eu 未使用 uev_excl
+
+从当前定义看，这是有意的规则差异：
+
+- beta_eu 的 UEV 必须同时来自两个 child，使用 uev_min；
+- beta_au 删除 principal AU key 后再使用 uev_min。
+
+这符合当前代码的数据结构设计，但是否完全符合论文中所使用的 marking/UEV rule，需要结合论文规则逐项核对；仅凭当前 Rocq 代码无法证明其完整正确性。论文对应关系：NOT VERIFIED。
+
+7. proper_upward 的 talt 分支没有 marking 条件
+
+`proper_beta_upward` 定义了 marking case distinction，但 `proper_upward` 的 talt 分支只约束 t_uev，没有引用 `proper_beta_upward`。如果全局 fulfilment proof 需要依赖 talt child mark 状态，那么这是一个真实的 invariant gap；如果 marking 只在 jump 节点检查，则可能只需额外 lemma。当前代码无法决定哪一种设计是 intended，标记为 NOT VERIFIED。
+
+8. active code 中没有 uev_incl_child / uev_monotone
+
+它们存在于注释旧代码，但不是活动 theorem。这是当前继续证明 UEV persistence 的主要接口缺口，而不只是名称问题。
+
+9. history level 与 tableau depth 没有活动对应
+
+temporary jump child level 是 `S (length (s_H s))`；proper 的 history fields 只保证正性、相邻 level 存在和 level uniqueness，没有把 level 与 `t_d` 或 core-node depth 对齐。任何“祖先 level 单调”结论都必须重新证明，不能引用注释旧 lemma。
+
+10. virtual successor 的 Gamma 对应需要 eqset wrapper
+
+loop_target 已经含有足够的 eqset 数据，但当前没有活动 lemma 把两次 eqset 组合成 formula membership。这个属于缺少辅助 lemma，而不是 virtual target 定义本身的明显错误。
+
+11. 最小建议工作顺序
+
+(a) 先完成 D_rule_G / D_rule_anext_preservation；
+(b) 完成 alpha_child_nonprincipal_in、beta1_child_nonprincipal_in、beta2_child_nonprincipal_in；
+(c) 完成 EU/AU 两个具体 beta branch membership lemma；
+(d) 用 in_enext_in_unenext / in_anext_in_unanext 和 temporary_jump_child shape 完成 jump Gamma persistence；
+(e) 完成 virtual loop_target eqset membership wrapper；
+(f) 重新建立 active ordinary-child UEV lemma；
+(g) 最后处理 beta_eu/beta_au 的 uev_min 与 uev_excl case analysis。
+
+最终结论：D_rule 不是阻塞点；remove_nnf 的非 principal preservation 是局部可证明事实；真正的接口缺口是 active UEV child propagation、talt branch fairness、virtual successor UEV/Gamma coupling，以及 history level ancestor monotonicity。旧注释代码不能直接作为 verified support。

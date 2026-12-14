@@ -1,0 +1,813 @@
+AU fulfilment: blocker witness alignment and virtual successor levels
+只读检查报告
+
+======================================================================
+A. Exact Definitions
+======================================================================
+
+1. History-bearing tableau state
+
+文件：seqt.v:21-27
+
+Record doseqt : Set :=
+{ s_G : list nnf;
+  s_H : list ((list nnf * nat));
+  s_R : list nnf }.
+
+文件：seqt.v:29-34
+
+Fixpoint history_levels_ok (H : list (list nnf * nat)) : Prop :=
+  match H with
+  | [] => True
+  | (_, n) :: H' =>
+      n = S (length H') /\ history_levels_ok H'
+  end.
+
+history_levels_ok 表示 history 按 head-push 顺序具有精确 level：head level 等于 tail length 加一。
+
+2. Regular history invariant
+
+文件：seqt.v:172-176
+
+Record regular (s : doseqt) : Prop :=
+{ nodup_H     : NoDupA ( @eqset nnf) (map fst (s_H s));
+  G_incl_R    : incl (s_G s) (cl_list (s_R s));
+  H_incl_R : forall G, In G (s_H s) -> incl (fst G) (cl_list (s_R s));
+ }.
+
+`nodup_H` 是 Gamma-level 的 NoDupA invariant：history 中不能有两个不同 entry whose Gamma components are eqset-equivalent。
+
+3. not_blocked_seqt and blocker predicates
+
+文件：seqt.v:438-463
+
+Definition not_blocked_Gamma (G : list nnf) (s : doseqt) : Prop :=
+  ~ InA (@eqset nnf) G (map fst (s_H s)).
+
+Definition candidate_unblocked (G : list nnf) (parent : doseqt) : Prop :=
+  not_blocked_Gamma G parent.
+
+Definition parent_unblocked (s : doseqt) : Prop :=
+  ~ InA (@eqset nnf) (s_G s) (map fst (s_H s)).
+
+Definition not_blocked_seqt (s : doseqt) : Prop :=
+  match unenext (s_G s) with
+  | [] =>
+      not_blocked_Gamma (unanext (s_G s)) s
+  | L =>
+      forall phi,
+        In phi L ->
+        not_blocked_Gamma (phi :: unanext (s_G s)) s
+  end.
+
+Definition blocker_Gamma (D : list nnf) (s : doseqt) : Prop :=
+  InA (@eqset nnf) D (map fst (s_H s)).
+
+4. get_blocker
+
+文件：seqt.v:465-479
+
+Definition get_blocker : forall (D : list nnf) (H : list ( (list nnf) * nat)),
+  {h | In h H /\ eqset (fst h) D} +
+  {~ InA (@eqset nnf) D (map fst H)}.
+Proof.
+induction H as [|(L, d) H'].
+- now right.
+- destruct IHH' as [Hl|Hr].
+  * left. destruct Hl as [h Hh]. exists h. destruct Hh as [Hin Hsnd].
+    split; [now right|assumption].
+  * destruct (eqset_dec nnf_eqdec L D) as [Heq|Hneq].
+    + left. exists (L, d). split; [now left|tauto].
+    + right. simpl. intro Hin. inversion Hin.
+      -- contradict Hneq. apply eqset_sym. assumption.
+      -- contradiction.
+Defined.
+
+选择顺序：递归先检查 tail H'。如果 tail 中已经有 matching entry，则返回 tail 的 witness；只有 tail 没有匹配项时才检查当前 head。因此在没有 NoDupA 假设时，`get_blocker` 返回的是从 list head 方向看最靠后的 matching entry。
+
+5. get_blocker_G
+
+文件：seqt.v:481-487
+
+Definition get_blocker_G (D : list nnf) (s : doseqt) :
+  {L | In L (s_H s) /\ eqset (fst L) D} + {not_blocked_Gamma D s}.
+Proof.
+  destruct (get_blocker D (s_H s)) as [[L HL]|Hnin].
+  - left. exists L. assumption.
+  - right. assumption.
+Defined.
+
+`get_blocker_G D s` 返回的 matching witness 是 `proj1_sig`，其精确选择规则继承自 `get_blocker`。
+
+6. blocked_candidate
+
+文件：proper.v:1325-1332
+
+Definition blocked_candidate
+  (x : ptree) (c : doseqt) : Prop :=
+  t_isjump x /\
+  In c (temporary_jump_child (t_dose x)) /\
+  exists h,
+    In h (t_H x) /\
+    eqset (fst h) (s_G c).
+
+注意：`blocked_candidate` 本身不要求 `regular (t_dose x)`，也不要求 matching h 唯一。
+
+7. get_blocked_jump
+
+文件：proper.v:66-75
+
+Fixpoint get_blocked_jump (parent : doseqt) (candidates : list doseqt)
+  : list ((list nnf) * nat) :=
+  match candidates with
+  | [] => []
+  | c :: candidates' =>
+      match get_blocker_G (s_G c) parent with
+      | inleft H => proj1_sig H :: get_blocked_jump parent candidates'
+      | inright _ => get_blocked_jump parent candidates'
+      end
+  end.
+
+它遍历所有 candidates；对每个被 blocker 的 candidate，将 `get_blocker_G` 选择的完整 history pair `(G,n)` 放入 blocked list。
+
+8. loop_target
+
+文件：proper.v:1366-1378
+
+Definition loop_target
+  (x : ptree) (c : doseqt)
+  (y rt : ptree) : Prop :=
+  exists h,
+    In h (t_H x) /\
+    eqset (fst h) (s_G c) /\
+    x <=/ y /\
+    y <=/ rt /\
+    core_node y rt /\
+    eqset (t_G y) (fst h) /\
+    length (t_H y) = snd h.
+
+`loop_target` 的 h 是存在量词 witness，与 `get_blocker_G` 返回的 witness 没有定义上的指针或 equality 连接。
+
+9. l_looper and ltree
+
+文件：proper.v:1381-1393
+
+Definition looper (rt : ptree) :=
+  forall (x : ptree) (c : doseqt),
+    x <=/ rt ->
+    blocked_candidate x c ->
+    { y : ptree |
+        loop_target x c y rt }.
+
+Record ltree : Type :=
+{
+  l_root   : ptree;
+  l_looper : looper l_root
+}.
+
+`l_looper` 只承诺存在一个 y 满足 loop_target；它没有显式传入 `get_blocker_G` 的 witness。
+
+10. blocked virtual target
+
+文件：unravel.v:57-64
+
+Definition blocked_target
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c)
+  : { y : ptree |
+      loop_target x c y (l_root Tl) } :=
+  l_looper Tl Hx Hb.
+
+文件：unravel.v:170-185
+
+Definition virtual_target_of
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c) : ptree :=
+  proj1_sig (blocked_target Hx Hb).
+
+Lemma virtual_target_of_spec :
+  forall (x : ptree)
+         (c : doseqt)
+         (Hx : x <=/ l_root Tl)
+         (Hb : blocked_candidate x c),
+    loop_target
+      x c
+      (virtual_target_of (x := x) (c := c) Hx Hb)
+      (l_root Tl).
+Proof.
+  intros x c Hx Hb.
+  unfold virtual_target_of.
+  destruct (blocked_target (x := x) (c := c) Hx Hb)
+    as [y Hy].
+  simpl.
+  exact Hy.
+Qed.
+
+11. virtual_target_opt and soundness
+
+文件：unravel.v:195-218
+
+Definition virtual_target_opt
+  (x : ptree)
+  (Hx : x <=/ l_root Tl)
+  (c : doseqt) : option ptree :=
+  match blocked_candidate_dec x c with
+  | left Hb =>
+      Some (virtual_target_of (x := x) (c := c) Hx Hb)
+  | right _ => None
+  end.
+
+Lemma virtual_target_opt_sound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (c : doseqt) (y : ptree),
+    virtual_target_opt (x := x) Hx c = Some y ->
+    blocked_candidate x c /\
+    loop_target x c y (l_root Tl).
+Proof.
+  intros x Hx c y Hopt.
+  unfold virtual_target_opt in Hopt.
+  destruct (blocked_candidate_dec x c) as [Hb|Hnb].
+  - split; [exact Hb|].
+    injection Hopt. intro Heq. rewrite <- Heq.
+    apply virtual_target_of_spec.
+  - discriminate.
+Qed.
+
+12. AU UEV blocked max
+
+文件：proper.v:126-133
+
+Fixpoint blocked_children_max (blocked : list ((list nnf) * nat)) : option nat :=
+  match blocked with
+  | [] => None
+  | (_, n) :: blocked' => option_max (Some n) (blocked_children_max blocked')
+  end.
+
+Definition jump_au_value (real_cs : list ptree) (blocked : list ((list nnf) * nat))
+ (psi : nnf) : option nat := option_max (real_children_max psi real_cs) (blocked_children_max blocked).
+
+这里 `blocked_children_max` 完全忽略 blocked entry 的 Gamma，只取所有 blocked pair 的 nat 最大值；`jump_au_value` 再将 real child value 与该 blocked maximum 取 option max。
+
+======================================================================
+B. Existing Verified Lemmas
+======================================================================
+
+1. History level invariants
+
+文件：seqt.v:36-86
+
+Lemma history_levels_ok_nil : history_levels_ok [].
+证明状态：Qed。
+
+Lemma history_levels_ok_push : forall G H,
+  history_levels_ok H ->
+  history_levels_ok ((G, S (length H)) :: H).
+证明状态：Qed。
+
+Lemma history_levels_ok_head : forall G n H,
+  history_levels_ok ((G, n) :: H) -> n = S (length H).
+证明状态：Qed。
+
+Lemma history_levels_ok_tail : forall G n H,
+  history_levels_ok ((G, n) :: H) -> history_levels_ok H.
+证明状态：Qed。
+
+Lemma history_level_positive : forall H G n,
+  history_levels_ok H -> In (G, n) H -> 1 <= n.
+证明状态：Qed。
+
+Lemma history_level_le_length : forall H G n,
+  history_levels_ok H -> In (G, n) H -> n <= length H.
+证明状态：Qed。
+
+Lemma history_levels_nodup : forall H,
+  history_levels_ok H -> NoDup (map snd H).
+证明状态：Qed。
+
+文件：seqt.v:88-112
+
+Lemma history_entry_at_level_unique : forall H n,
+  history_levels_ok H ->
+  1 <= n <= length H ->
+  exists! h, In h H /\ snd h = n.
+
+证明状态：Qed。
+
+文件：seqt.v:160-164
+
+Lemma history_lookup_level_unique : forall H n h1 h2,
+  history_levels_ok H ->
+  history_lookup_level n H = Some h1 ->
+  history_lookup_level n H = Some h2 -> h1 = h2.
+
+证明状态：Qed。
+
+2. Regularity and NoDupA
+
+文件：seqt.v:178-190
+
+Lemma history_capacity_bound : forall s,
+  regular s ->
+  length (s_H s) <= length (power_set (cl_list (s_R s))).
+
+证明状态：Qed。
+
+它使用 `nodup_H`，但没有直接提供 matching witness uniqueness theorem。
+
+3. Parent blocker result
+
+文件：seqt.v:489-506
+
+Definition get_parent_blocker (s : doseqt) :
+  {h | In h (s_H s) /\ eqset (fst h) (s_G s)} +
+  {parent_unblocked s} :=
+  get_blocker_G (s_G s) s.
+
+Lemma get_parent_blocker_correct : forall s,
+  match get_parent_blocker s with
+  | inleft blocked =>
+      In (proj1_sig blocked) (s_H s) /\
+      eqset (fst (proj1_sig blocked)) (s_G s)
+  | inright _ => parent_unblocked s
+  end.
+
+证明状态：Qed。
+
+4. Jump-child filtering
+
+文件：seqt.v:520-559
+
+Lemma jump_child_blocked_false_iff : forall parent child,
+  jump_child_blocked parent child = false <->
+  candidate_unblocked (s_G child) parent.
+
+Lemma jump_child_In_iff : forall parent child,
+  In child (jump_child parent) <->
+  In child (temporary_jump_child parent) /\
+  candidate_unblocked (s_G child) parent.
+
+Lemma jump_child_In_temporary : forall parent child,
+  In child (jump_child parent) -> In child (temporary_jump_child parent).
+
+Lemma jump_child_candidate_unblocked : forall parent child,
+  In child (jump_child parent) ->
+  candidate_unblocked (s_G child) parent.
+
+证明状态：均为 Qed。
+
+5. Temporary history shape
+
+文件：seqt.v:561-571
+
+Lemma temporary_jump_child_history_shape : forall parent child,
+  In child (temporary_jump_child parent) ->
+  s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+
+证明状态：Qed。
+
+6. Virtual target lemmas
+
+virtual_target_of_spec 和 virtual_target_opt_sound 的完整代码见 A.10-A.11。
+
+证明状态：均为 Qed。
+
+7. Existing history child lemmas are comments
+
+以下 statements 在 proper.v:295-654 内，位于注释块，不是活动证明：
+
+Lemma history_incl_child :
+  forall x y, proper x -> is_child y x -> incl (t_H x) (t_H y).
+
+Lemma history_incl_desc :
+  forall x z, gproper x -> desc z x -> incl (t_H x) (t_H z).
+
+Lemma history_length_le_child :
+  forall x y, proper x -> is_child y x ->
+  length (t_H x) <= length (t_H y).
+
+Lemma history_entry_preserved_to_ancestor :
+  forall x z G n, gproper x -> desc z x ->
+  In (G,n) (t_H z) -> n <= length (t_H x) ->
+  In (G,n) (t_H x).
+
+状态：NOT VERIFIED as active。
+
+======================================================================
+C. Blocker Witness Alignment Analysis
+======================================================================
+
+1. 同一 candidate Gamma 能否在 history 中对应多个不同 level？
+
+仅由 `blocked_candidate` 定义：可以。
+
+`blocked_candidate x c` 只要求：
+
+exists h,
+  In h (t_H x) /\ eqset (fst h) (s_G c).
+
+它没有 regular premise，没有 `NoDupA` premise，也没有 `history_levels_ok` premise。因此从逻辑 statement 看，允许：
+
+In (G1,n1) (t_H x)
+In (G2,n2) (t_H x)
+eqset G1 (s_G c)
+eqset G2 (s_G c)
+n1 <> n2.
+
+如果 `regular (t_dose x)` 成立，则 `nodup_H` 给出：
+
+NoDupA eqset (map fst (t_H x)).
+
+在标准 `NoDupA` 语义下，这可以排除两个不同 history entries 的 Gamma components eqset-equivalent；结合两者都 eqset-equivalent to `s_G c`，由 eqset transitivity 可得它们彼此 eqset，因而不能同时存在。这个 uniqueness 结论需要实际使用 NoDupA 的 eliminator；项目当前没有找到命名 wrapper lemma。
+
+结论：
+
+- 无 regular 假设：允许多个不同 level，NOT UNIQUE；
+- 有 regular 假设：应能证明 matching history pair 唯一，前提是 `NoDupA` 的关系方向和 eqset transitivity 按预期展开。
+
+2. get_blocker_G 具体选择哪个 entry？
+
+`get_blocker` 对 list `(L,d)::H'` 先递归检查 H'：
+
+destruct IHH' as [Hl|Hr].
+
+如果 tail 有 matching entry，直接返回 tail 的 entry；只有 tail 没有 matching entry 时，才检查当前 head L。
+
+因此：
+
+- 一般情况下，返回 list 中从 head 开始最后一个 matching entry；
+- 如果 history 满足 `nodup_H`，matching entry 至多一个，选择顺序不再影响结果；
+- `get_blocker_G` 不按 nat level 最大值选择，也不按最小值选择；它只按 list recursion 选择 witness。
+
+3. l_looper 返回的 loop_target 是否使用相同 entry？
+
+定义上不能保证。
+
+`l_looper` 的输出类型是：
+
+{ y : ptree | loop_target x c y rt }
+
+`loop_target` 内部重新存在量化一个 h：
+
+exists h, ...
+
+它没有接收 `get_blocker_G (s_G c) (t_dose x)` 的 witness 作为参数，也没有返回：
+
+get_blocker_G ... = inleft H ->
+proj1_sig H = h
+
+因此无 regular/NoDupA 假设时，两处 witness 可以不同，甚至 level 不同。
+
+在 `regular (t_dose x)` 下，如果两者都满足：
+
+In h1 (t_H x) /\ eqset (fst h1) (s_G c)
+In h2 (t_H x) /\ eqset (fst h2) (s_G c)
+
+则 `nodup_H` 应能证明 h1=h2。由于 pair equality 后 snd 相等，两个 level 相等。
+
+这条 alignment 结论当前没有活动命名 lemma。
+
+4. 能否至少证明 UEV level 不小于 virtual target level？
+
+`loop_target` 本身只给：
+
+length (t_H y) = snd h_loop.
+
+`get_blocked_jump` 保存的是 `h_get`，其 level 是 `snd h_get`。
+
+如果：
+
+- candidate c 出现在 get_blocked_jump 的 candidates list；
+- `get_blocker_G` 找到 h_get；
+- `loop_target` 的 h_loop 与 h_get 都是 source history 中同 Gamma 的 witnesses；
+- `regular (t_dose x)` 成立；
+
+则应证明 h_loop=h_get，从而得到精确 equality：
+
+snd h_get = snd h_loop = length (t_H y).
+
+不是仅仅不小于，而是相等。
+
+如果没有 regular/NoDupA，则不能保证 equality，也不能无条件保证 `snd h_get >= length (t_H y)`。两者可能任意不同。
+
+5. blocked_children_max 的下界关系
+
+`blocked_children_max` 对所有 blocked pair 取 nat 最大值。因此如果能证明：
+
+In (G, n_get) blocked
+
+并且：
+
+blocked_children_max blocked = Some n_max
+
+则数学上应有 n_get <= n_max。
+
+但当前项目没有找到此 named lemma。还要注意 `jump_au_value` 是：
+
+option_max (real_children_max psi real_cs)
+           (blocked_children_max blocked)
+
+所以若最终 value 是 Some n_au，必须再处理 option_max 的分支，才能得到 n_get <= n_au。
+
+6. get_blocked_jump 是否包含指定 candidate 的 entry？
+
+`get_blocked_jump parent candidates` 只处理 candidates list 中的 c。它并不以 `blocked_candidate parent c` 作为显式参数。
+
+因此必须先有：
+
+In c candidates
+
+以及：
+
+blocked_candidate x c
+
+然后展开 `get_blocked_jump`，证明对应 `get_blocker_G` 分支把某个 `(G,n)` 放进 blocked list。
+
+当前没有找到这个 membership theorem。
+
+======================================================================
+D. Existing/Required Lemma Statements
+======================================================================
+
+下面 statements 使用当前项目真实类型和标识符；它们不是声称已经存在。
+
+1. Matching witness uniqueness under regularity
+
+Lemma history_matching_unique :
+  forall (s : doseqt) (D : list nnf) h1 h2,
+    regular s ->
+    In h1 (s_H s) ->
+    In h2 (s_H s) ->
+    eqset (fst h1) D ->
+    eqset (fst h2) D ->
+    h1 = h2.
+
+这是回答“同一 candidate Gamma 是否可对应多个 level”的核心 lemma。证明需要：
+
+- `nodup_H (pf : regular s)`；
+- `eqset_tran`；
+- NoDupA 的 membership contradiction。
+
+状态：NOT VERIFIED；项目未找到同名 lemma。
+
+2. get_blocker_G witness uniqueness
+
+Lemma get_blocker_G_witness_unique :
+  forall (s : doseqt) (D : list nnf) h,
+    regular s ->
+    get_blocker_G D s = inleft (exist (fun h =>
+      In h (s_H s) /\ eqset (fst h) D) h _) ->
+    forall h',
+      In h' (s_H s) ->
+      eqset (fst h') D ->
+      h' = h.
+
+这个 statement 直接依赖 dependent sum proof equality，可能不方便。更易证明的 proposition-level wrapper 是：
+
+Lemma history_matching_unique' :
+  forall (s : doseqt) (D : list nnf) h h',
+    regular s ->
+    In h (s_H s) ->
+    In h' (s_H s) ->
+    eqset (fst h) D ->
+    eqset (fst h') D ->
+    h = h'.
+
+然后在 get_blocker_G 的 inleft 分支中调用它。
+
+3. get_blocked_jump membership
+
+Lemma get_blocked_jump_in :
+  forall (parent : doseqt) (candidates : list doseqt) c h,
+    In c candidates ->
+    get_blocker_G (s_G c) parent =
+      inleft (exist (fun h =>
+        In h (s_H parent) /\ eqset (fst h) (s_G c)) h _) ->
+    In h (get_blocked_jump parent candidates).
+
+由于 dependent proof 参数，实际 proof 可能需要把 theorem 写成存在形式：
+
+Lemma get_blocked_jump_in_exists :
+  forall parent candidates c,
+    In c candidates ->
+    exists h,
+      In h (get_blocked_jump parent candidates) /\
+      In h (s_H parent) /\
+      eqset (fst h) (s_G c).
+
+该 lemma 只有在 `get_blocker_G` 对 c 返回 inleft 时成立，因此还应增加：
+
+get_blocker_G (s_G c) parent <> inright ...
+
+或直接使用 `blocked_candidate` 加上其 witness。
+
+4. get_blocked_jump contains the actual blocker
+
+建议 statement：
+
+Lemma blocked_candidate_in_get_blocked_jump :
+  forall x c candidates,
+    In c candidates ->
+    blocked_candidate x c ->
+    exists h,
+      In h (get_blocked_jump (t_dose x) candidates) /\
+      In h (t_H x) /\
+      eqset (fst h) (s_G c).
+
+这里 `blocked_candidate x c` 中的 x 是 ptree，而 get_blocked_jump 的 parent 是 doseqt，所以实际调用需把：
+
+parent := t_dose x
+
+并从 `t_isjump x`、blocked_candidate 的第三 conjunct 得到 blocker。
+
+当前不存在该 lemma；状态：NOT VERIFIED。
+
+5. loop_target witness alignment
+
+Lemma loop_target_witness_matches_get_blocker :
+  forall (x : ptree) (c : doseqt) (y : ptree)
+         (Hx : x <=/ l_root Tl)
+         (Hb : blocked_candidate x c),
+    loop_target x c y (l_root Tl) ->
+    regular (t_dose x) ->
+    forall h_get,
+      In h_get (t_H x) ->
+      eqset (fst h_get) (s_G c) ->
+      exists h_loop,
+        In h_loop (t_H x) /\
+        eqset (fst h_loop) (s_G c) /\
+        eqset (t_G y) (fst h_loop) /\
+        length (t_H y) = snd h_loop /\
+        h_loop = h_get.
+
+更准确的简化版是：
+
+Lemma loop_target_witness_level_eq :
+  forall x c y rt h_get h_loop,
+    regular (t_dose x) ->
+    In h_get (t_H x) ->
+    In h_loop (t_H x) ->
+    eqset (fst h_get) (s_G c) ->
+    eqset (fst h_loop) (s_G c) ->
+    h_get = h_loop ->
+    length (t_H y) = snd h_loop ->
+    length (t_H y) = snd h_get.
+
+此简化版显然可证明；真正缺失是从 NoDupA 得到 h_get=h_loop。
+
+6. Exact level alignment
+
+Lemma blocker_level_eq_virtual_target_level :
+  forall x c y h_get,
+    regular (t_dose x) ->
+    In h_get (t_H x) ->
+    eqset (fst h_get) (s_G c) ->
+    loop_target x c y (l_root Tl) ->
+    length (t_H y) = snd h_get.
+
+这是 AU blocker witness alignment 的主要目标。证明步骤：
+
+- destruct loop_target 得到 h_loop；
+- 用 history_matching_unique' 得到 h_loop=h_get；
+- 使用 loop_target 自带 `length (t_H y)=snd h_loop`。
+
+状态：NOT VERIFIED。
+
+7. blocked max lower bound
+
+Lemma blocked_children_max_lower_bound :
+  forall blocked G n m,
+    In (G,n) blocked ->
+    blocked_children_max blocked = Some m ->
+    n <= m.
+
+状态：NOT VERIFIED；当前项目没有找到此 theorem。
+
+8. jump_au_value lower bound
+
+Lemma jump_au_value_blocked_lower_bound :
+  forall real_cs blocked psi G n m,
+    In (G,n) blocked ->
+    jump_au_value real_cs blocked psi = Some m ->
+    n <= m.
+
+这需要展开 `jump_au_value` 和 `option_max`，并使用 blocked_children_max_lower_bound；如果 option_max 的 Some 分支来自 real children，则还需证明 blocked max 不大于最终 max。
+
+状态：NOT VERIFIED。
+
+9. get_blocked_jump to AU value
+
+Lemma get_blocked_jump_au_level_bound :
+  forall parent candidates c h psi m,
+    In c candidates ->
+    blocked_candidate (tjump candidates (snd (t_fseqt (tjump candidates (df_fseqt) df_nnf))) df_nnf) c ->
+    In h (get_blocked_jump parent candidates) ->
+    jump_au_value (map (fun z => z) candidates) (get_blocked_jump parent candidates) psi = Some m ->
+    snd h <= m.
+
+上述具体 ptree 构造会依赖额外 context，不能作为推荐最终 theorem；更合理的是保持抽象 doseqt/list ptree 参数：
+
+Lemma jump_au_value_get_blocked_lower_bound :
+  forall parent real_cs candidates c h psi m,
+    In c candidates ->
+    In h (get_blocked_jump parent candidates) ->
+    jump_au_value real_cs (get_blocked_jump parent candidates) psi = Some m ->
+    snd h <= m.
+
+它只依赖 blocked list membership，是真正应先证明的接口。状态：NOT VERIFIED。
+
+======================================================================
+E. Conclusions and Potential Counterexamples
+======================================================================
+
+1. 是否存在 NoDupA/eqset 不变量保证匹配唯一？
+
+存在，但只在 `regular s` 假设下：
+
+nodup_H : NoDupA (@eqset nnf) (map fst (s_H s)).
+
+这可以用来保证同一 candidate Gamma 在 `s_H s` 中最多对应一个 history entry，前提是：
+
+- 两个 entries 都实际位于 `s_H s`；
+- 两个 Gamma 都 eqset-equivalent to candidate Gamma；
+- 正确使用 eqset_trans；
+- `NoDupA` 的关系是按项目中 `@eqset nnf` 使用的关系。
+
+`history_numbering_unique` 是 proper record 的另一字段：
+
+history_numbering_unique : NoDup (map snd (t_H x)).
+
+它只保证不同 entries 的 nat level 不重复；它不能保证相同 Gamma 只出现一次。Gamma uniqueness 需要 regular.nodup_H。
+
+2. get_blocker_G 与 l_looper 是否使用相同 entry？
+
+定义上：不保证。
+
+- get_blocker_G 从 `t_H x` 中算法选择一个 matching entry；
+- l_looper 返回一个 y，其 loop_target 内部独立存在一个 h；
+- 两者没有共享 witness 参数。
+
+在 `regular (t_dose x)` 下，应能通过 `history_matching_unique'` 证明二者相等；当前没有现成 verified lemma。
+
+3. 是否至少能证明 UEV 计算 level 不小于 virtual target level？
+
+无 regular/NoDupA 时：不能确认，NOT VERIFIED。
+
+有 regular 且 candidate entry 确实进入 `get_blocked_jump` 时：应可证明更强的 equality：
+
+snd h_get = length (t_H y).
+
+随后因为 `blocked_children_max` 对所有 blocked level 取最大值，应可推出：
+
+length (t_H y) <= blocked_children_max blocked
+
+再经过 `jump_au_value` 的 option_max，可推出：
+
+length (t_H y) <= m
+
+其中 `jump_au_value ... = Some m`。但这两步当前都缺少活动 named lemmas。
+
+4. 是否需要修改 l_looper？
+
+最小方案：不一定需要修改 `l_looper`，但需要证明并使用 regularity-based witness uniqueness：
+
+Lemma history_matching_unique'
+Lemma blocker_level_eq_virtual_target_level
+
+更稳健的接口方案是修改 `looper`，让它显式接收 blocker witness：
+
+Definition looper_with_witness (rt : ptree) :=
+  forall (x : ptree) (c : doseqt) (h : list nnf * nat),
+    x <=/ rt ->
+    In h (t_H x) ->
+    eqset (fst h) (s_G c) ->
+    blocked_candidate x c ->
+    { y : ptree |
+      loop_target x c y rt /\
+      length (t_H y) = snd h }.
+
+这个名称和 definition 当前不存在，仅作为最小必要接口的建议；不能直接加入或使用而不修改 ltree construction。
+
+如果保留当前 l_looper，推荐不修改定义，只增加 theorem 证明其返回 target 的 loop witness 与 regular history 的唯一 blocker witness 相等。
+
+5. 最终判断
+
+当前实现提供：
+
+- blocker 的可判定选择；
+- virtual target 的 loop_target soundness；
+- regular history 的 NoDupA Gamma invariant；
+- history levels_ok 的 level uniqueness；
+- blocked_children_max 的 level maximum 定义。
+
+但当前缺少连接这些组件的活动 theorem：
+
+- `history_matching_unique`；
+- `get_blocked_jump_in_exists`；
+- `blocker_level_eq_virtual_target_level`；
+- `blocked_children_max_lower_bound`；
+- `jump_au_value_blocked_lower_bound`。
+
+这些是 AU UEV blocker level 一致性证明的最小缺失接口。真正的定义问题是 `blocked_candidate` 和 `l_looper` 都不携带或共享具体 blocker witness；在 regularity 可用时可以用唯一性 theorem 修复，不一定必须修改 `l_looper`。

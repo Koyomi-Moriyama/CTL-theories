@@ -558,6 +558,15 @@ Lemma jump_child_candidate_unblocked : forall parent child,
   candidate_unblocked (s_G child) parent.
 Proof. intros parent child H. apply jump_child_In_iff in H. exact (proj2 H). Qed.
 
+Lemma temporary_jump_child_R : forall parent child,
+  In child (temporary_jump_child parent) -> s_R child = s_R parent.
+Proof.
+  intros parent child H. unfold temporary_jump_child in H.
+  destruct (unenext (s_G parent)) as [|phi L].
+  - destruct H as [<-|H]; [reflexivity|contradiction].
+  - apply in_map_iff in H. destruct H as [xi [<- Hxi]]. reflexivity.
+Qed.
+
 Lemma temporary_jump_child_history_shape : forall parent child,
   In child (temporary_jump_child parent) ->
   s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.

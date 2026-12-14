@@ -22,7 +22,7 @@ match x with
 | tbeta1  _ _ _ phi => nnf_isbeta phi
 | tbeta2 _ _ _ phi => nnf_isbeta phi
 | talt _ _ _ _ phi => nnf_isbeta phi
-| tjump _ _ phi    => nnf_isjump phi
+| tjump _ _ _      => True
 end.
 
 
@@ -61,6 +61,16 @@ Fixpoint uev_excl (phi : nnf) (u : list (nnf * nat)) : list (nnf * nat) :=
       if nnf_eqdec phi psi
       then us
       else (psi, n) :: uev_excl phi us
+  end.
+
+(** A beta1 until step fulfils its current principal. A syntactically equal
+    obligation reintroduced by another formula in the child must not be
+    propagated as evidence that this occurrence was postponed. Other keys
+    still describe the same pending obligations and are preserved. *)
+Definition beta_fulfil_uev (phi : nnf) (u : list (nnf * nat)) :=
+  match phi with
+  | eunt _ _ | aunt _ _ => uev_excl phi u
+  | _ => u
   end.
 
 Fixpoint get_blocked_jump (parent : doseqt) (candidates : list doseqt)
@@ -190,11 +200,11 @@ existsb t_mrk cs = true \/ jump_has_large_uev x cs.
 
 Definition proper_upward (x : ptree) : Prop := match x with
   | talpha c _ _ => t_uev x = t_uev c /\ t_mrk x = t_mrk c
-  | tbeta1 c _ _ _ => (t_uev x) = (t_uev c)
+  | tbeta1 c _ _ phi => t_uev x = beta_fulfil_uev phi (t_uev c)
   | tbeta2 c _ _ _ => (t_uev x) = (t_uev c)
   | talt c1 c2 beta_or _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2)) 
   | talt c1 c2 beta_au _ phi => (t_uev x) = (uev_min (uev_excl phi (t_uev c1)) (t_uev c2))
-  | talt c1 c2 beta_eu _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2))
+  | talt c1 c2 beta_eu _ phi => t_uev x = uev_min (uev_excl phi (t_uev c1)) (t_uev c2)
   | tjump cs _ _ => (t_mrk x = true <-> jump_should_mark x cs) /\ eqset (t_uev x) (t_uev_jump x)
   end.
 

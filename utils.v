@@ -14,8 +14,7 @@ Theorem induction_from_rank (s:nat) : forall P : nat -> Prop, P s ->
   (forall n, n >= s -> P n -> P (S n)) -> forall n, n >= s -> P n.
 Proof.
 intros P base IS. induction n.
-- intro H. apply Arith_prebase.le_n_0_eq_stt in H.
-  rewrite H. assumption.
+- intro H. assert (s = 0) by lia. subst s. assumption.
 - intro H. destruct (le_lt_eq_dec _ _ H) as [sltSn|seqSn].
   + apply IS; try lia. apply IHn. lia.
   + rewrite <- seqSn. assumption.

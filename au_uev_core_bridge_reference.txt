@@ -1,0 +1,917 @@
+CTL one-pass tableau: AU UEV core/virtual-target bridge
+只读检查报告
+
+检查目录：当前 theories 目录。报告中的“活动”表示不在多行注释块中；注释块中的旧代码均标记为 NOT VERIFIED。
+
+注意：用户列出的以下 local lemma 名称在当前 theories/*.v 的文本中没有找到：
+
+run_has_infinitely_recurring_node
+highest_recurring_core_local
+highest_recurring_core_eventually_bounded_local
+infinite_alt_fairness_local
+au_unfulfilled_gamma_persistence_local3
+au_unfulfilled_state_anext_local3
+subtree_history_level_lower_bound_local4
+
+如果这些 lemma 位于尚未保存、未纳入当前目录或另一个 branch，它们不能作为本次检查的已验证依赖；在本报告中标记为 NOT VERIFIED。
+
+======================================================================
+A. Exact Definitions
+======================================================================
+
+1. Child and descendant relations
+
+文件：ptree.v:144-166
+
+Definition is_child (x y : ptree) : Prop :=
+  match y with
+  | talpha c _ _   => x = c
+  | tbeta1 c _ _ _ => x = c
+  | tbeta2 c _ _ _ => x = c
+  | talt c1 c2 _ _ _ => x = c1 \/ x = c2
+  | tjump c _ _     => In x c 
+  end.
+
+Definition desc := clos_trans _ is_child.
+Definition desceq (x y : ptree) := desc x y \/ x = y.
+
+Infix "</"  := desc.
+Infix "<=/" := desceq.
+
+这里 x <=/ y 表示 x 是 y 的后代或 x=y；x </ y 表示严格后代。
+
+2. Basic descendant lemmas
+
+文件：ptree.v:173-203
+
+Theorem desceq_refl : forall {x}, x <=/ x.
+Proof. intro x. right. reflexivity. Qed.
+
+Lemma desceq_desc_desc [x y z] : x <=/ y -> y </ z -> x </ z.
+Proof.
+intros H H0. destruct H as [H|H].
+- right with y; assumption.
+- rewrite H. assumption.
+Qed.
+
+Lemma desc_desceq_desc [x y z] : x </ y -> y <=/ z -> x </ z.
+Proof.
+intros H H0. destruct H0 as [H0|H0].
+- right with y; assumption.
+- rewrite <- H0. assumption.
+Qed.
+
+Lemma child_desceq : forall x y z,
+  is_child x y -> y <=/ z -> x <=/ z.
+Proof.
+intros x y z Hch ylez. left.
+apply desc_desceq_desc with y; try assumption.
+left. assumption.
+Qed.
+
+Lemma desceq_trans : forall x y z, x <=/ y -> y <=/ z -> x <=/ z.
+Proof.
+intros x y z xley ylez. destruct ylez as [yltz|yeqz].
+- left. apply desceq_desc_desc with y; assumption.
+- rewrite <- yeqz. assumption.
+Qed.
+
+证明状态：以上 lemma 均为活动代码并以 Qed 完成。
+
+3. Tree size
+
+文件：ptree.v:205-218
+
+Fixpoint tree_size (t : ptree) : nat :=
+  match t with
+  | talpha c _ _ => S (tree_size c)
+  | tbeta1 c _ _ _ => S (tree_size c)
+  | tbeta2 c _ _ _ => S (tree_size c)
+  | talt c1 c2 _ _ _ => S (tree_size c1 + tree_size c2)
+  | tjump cs _ _ =>
+      S
+        ((fix tree_size_list (cs : list ptree) : nat :=
+            match cs with
+            | [] => 0
+            | c :: cs' => tree_size c + tree_size_list cs'
+            end) cs)
+  end.
+
+文件：ptree.v:220-242
+
+Lemma child_lt_tree_size [x y] : is_child y x -> tree_size y < tree_size x.
+
+Theorem desc_lt_tree_size [x y] : y </ x -> tree_size y < tree_size x.
+
+Theorem desc_not_eq [x y] : y </ x -> x <> y.
+
+证明状态：均为活动代码并以 Qed 完成。
+
+4. Descendant decomposition
+
+文件：ptree.v:244-250
+
+Lemma not_desc_child_desc [x z] : z </ x ->
+  (forall y, is_child y x -> ~ z </ y) -> is_child z x.
+
+文件：ptree.v:307-351
+
+Theorem desc_child_or_child_dec [x z] : z </ x ->
+  {y | is_child y x /\ z </ y} + {is_child z x}.
+
+证明状态：活动代码；前者 Qed，后者 Defined。
+
+文件：ptree.v:353-358
+
+Lemma desc_desceq_child [x z] : z </ x -> exists y, is_child y x /\ z <=/ y.
+
+证明状态：Qed。
+
+这个 lemma 只能把严格后代关系分解为第一步 child 加上后续 desceq；它不是 ancestor comparability lemma。
+
+5. Core node
+
+文件：proper.v:1317-1322
+
+Definition core_node (y rt : ptree) : Prop :=
+  exists p,
+    p <=/ rt /\
+    t_isjump p /\
+    is_child y p.
+
+这是活动定义。旧版本 core_node 在 proper.v:1272-1273 处于注释块中，不能使用旧 statement 代替当前定义。
+
+6. Loop target
+
+文件：proper.v:1368-1378
+
+Definition loop_target
+  (x : ptree) (c : doseqt)
+  (y rt : ptree) : Prop :=
+  exists h,
+    In h (t_H x) /\
+    eqset (fst h) (s_G c) /\
+    x <=/ y /\
+    y <=/ rt /\
+    core_node y rt /\
+    eqset (t_G y) (fst h) /\
+    length (t_H y) = snd h.
+
+注意方向：`x <=/ y` 表示 source x 是 target y 的后代，也就是说 y 是 x 的祖先或 x 本身；loop_target 并没有给出 y <=/ x。
+
+7. l_looper and ltree
+
+文件：proper.v:1381-1393
+
+Definition looper (rt : ptree) :=
+  forall (x : ptree) (c : doseqt),
+    x <=/ rt ->
+    blocked_candidate x c ->
+    { y : ptree |
+        loop_target x c y rt }.
+
+Record ltree : Type :=
+{
+  l_root   : ptree;
+  l_looper : looper l_root
+}.
+
+`l_looper` 只给出某个 target y 满足 loop_target；没有要求 target 唯一、最浅、最高或位于某个指定 core node 的 subtree 中。
+
+8. Virtual target interface
+
+文件：unravel.v:57-64
+
+Definition blocked_target
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c)
+  : { y : ptree |
+      loop_target x c y (l_root Tl) } :=
+  l_looper Tl Hx Hb.
+
+文件：unravel.v:170-175
+
+Definition virtual_target_of
+  (x : ptree)
+  (c : doseqt)
+  (Hx : x <=/ l_root Tl)
+  (Hb : blocked_candidate x c) : ptree :=
+  proj1_sig (blocked_target Hx Hb).
+
+文件：unravel.v:195-203
+
+Definition virtual_target_opt
+  (x : ptree)
+  (Hx : x <=/ l_root Tl)
+  (c : doseqt) : option ptree :=
+  match blocked_candidate_dec x c with
+  | left Hb =>
+      Some (virtual_target_of (x := x) (c := c) Hx Hb)
+  | right _ => None
+  end.
+
+文件：unravel.v:250-256
+
+Definition virtual_step
+  (x : ptree)
+  (Hx : x <=/ l_root Tl)
+  (y : ptree) : Prop :=
+  exists c,
+    In c (temporary_jump_child (t_dose x)) /\
+    virtual_target_opt (x := x) Hx c = Some y.
+
+文件：unravel.v:205-218
+
+Lemma virtual_target_opt_sound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (c : doseqt) (y : ptree),
+    virtual_target_opt (x := x) Hx c = Some y ->
+    blocked_candidate x c /\
+    loop_target x c y (l_root Tl).
+
+证明状态：Qed。
+
+9. History-related definitions
+
+文件：seqt.v:21-27
+
+Record doseqt : Set :=
+{
+  s_G : list nnf;
+  s_H : list ((list nnf * nat));
+  s_R : list nnf
+}.
+
+文件：seqt.v:29-34
+
+Fixpoint history_levels_ok (H : list (list nnf * nat)) : Prop :=
+  match H with
+  | [] => True
+  | (_, n) :: H' =>
+      n = S (length H') /\ history_levels_ok H'
+  end.
+
+======================================================================
+B. Existing Verified Lemmas
+======================================================================
+
+1. Path/tree structural lemmas
+
+ptree.v:190-203
+
+Lemma child_desceq : forall x y z,
+  is_child x y -> y <=/ z -> x <=/ z.
+
+Lemma desceq_trans : forall x y z, x <=/ y -> y <=/ z -> x <=/ z.
+
+证明状态：Qed。
+
+ptree.v:220-242
+
+Lemma child_lt_tree_size [x y] : is_child y x -> tree_size y < tree_size x.
+
+Theorem desc_lt_tree_size [x y] : y </ x -> tree_size y < tree_size x.
+
+Theorem desc_not_eq [x y] : y </ x -> x <> y.
+
+证明状态：Qed。
+
+ptree.v:353-358
+
+Lemma desc_desceq_child [x z] : z </ x -> exists y, is_child y x /\ z <=/ y.
+
+证明状态：Qed。
+
+2. Proper propagation to ordinary descendants
+
+文件：proper.v:221-261
+
+Lemma child_proper : forall x, dproper x ->
+  forall [y], is_child y x -> proper y.
+
+Lemma child_dproper : forall x, dproper x ->
+  forall y, is_child y x -> dproper y.
+
+Lemma child_gproper : forall x, gproper x -> forall y, is_child y x -> gproper y.
+
+Lemma desceq_proper : forall x, gproper x ->
+  forall z, z <=/ x -> proper z.
+
+Lemma desc_dproper : forall x, dproper x ->
+  forall z, z </ x -> dproper z.
+
+Lemma desceq_dproper : forall x, dproper x ->
+  forall z, z <=/ x -> dproper z.
+
+证明状态：均为 Qed。
+
+3. History monotonicity: current status
+
+proper.v:337-469 contains the following statements, but the whole range is inside a comment block beginning at proper.v:295 and ending at proper.v:654.
+
+注释中的旧 statements：
+
+Lemma history_incl_child :
+  forall x y,
+    proper x ->
+    is_child y x ->
+    incl (t_H x) (t_H y).
+
+Lemma history_incl_desc :
+  forall x z,
+    gproper x ->
+    desc z x ->
+    incl (t_H x) (t_H z).
+
+Lemma history_length_le_child :
+  forall x y,
+    proper x ->
+    is_child y x ->
+    length (t_H x) <= length (t_H y).
+
+Lemma history_entry_preserved_to_ancestor :
+  forall x z G n,
+    gproper x ->
+    desc z x ->
+    In (G, n) (t_H z) ->
+    n <= length (t_H x) ->
+    In (G, n) (t_H x).
+
+证明状态：NOT VERIFIED as active. They are text inside comments.
+
+当前活动可用的 history lemmas 在 seqt.v：
+
+seqt.v:52-72
+
+Lemma history_level_positive : forall H G n,
+  history_levels_ok H -> In (G, n) H -> 1 <= n.
+
+Lemma history_level_le_length : forall H G n,
+  history_levels_ok H -> In (G, n) H -> n <= length H.
+
+seqt.v:74-86
+
+Lemma history_levels_nodup : forall H,
+  history_levels_ok H -> NoDup (map snd H).
+
+seqt.v:561-571
+
+Lemma temporary_jump_child_history_shape : forall parent child,
+  In child (temporary_jump_child parent) ->
+  s_H child = (s_G child, S (length (s_H parent))) :: s_H parent.
+
+以上均为活动代码并以 Qed 完成。
+
+但是没有活动的 `history_length_le_child` 或 `history_incl_desc`。
+
+4. Virtual target verified lemmas
+
+unravel.v:177-193
+
+Lemma virtual_target_of_spec :
+  forall (x : ptree) (c : doseqt)
+         (Hx : x <=/ l_root Tl)
+         (Hb : blocked_candidate x c),
+    loop_target x c
+      (virtual_target_of (x := x) (c := c) Hx Hb)
+      (l_root Tl).
+
+unravel.v:205-218
+
+Lemma virtual_target_opt_sound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (c : doseqt) (y : ptree),
+    virtual_target_opt (x := x) Hx c = Some y ->
+    blocked_candidate x c /\
+    loop_target x c y (l_root Tl).
+
+unravel.v:308-315
+
+Lemma virtual_targets_spec :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (y : ptree),
+    In y (virtual_targets (x := x) Hx) <->
+    virtual_step (x := x) Hx y.
+
+unravel.v:367-381
+
+Lemma jump_next_nodes_spec :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (y : ptree),
+    t_isjump x ->
+    In y (jump_next_nodes (x := x) Hx) <->
+      is_child y x \/ virtual_step (x := x) Hx y.
+
+unravel.v:383-398
+
+Corollary jump_next_nodes_sound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (y : ptree),
+    t_isjump x ->
+    In y (jump_next_nodes (x := x) Hx) ->
+    is_child y x \/
+    exists c,
+      blocked_candidate x c /\
+      loop_target x c y (l_root Tl).
+
+以上均为活动代码并以 Qed 完成。
+
+5. UEV construction definitions
+
+文件：proper.v:120-176
+
+Fixpoint blocked_children_max (blocked : list ((list nnf) * nat)) : option nat :=
+  match blocked with
+  | [] => None
+  | (_, n) :: blocked' => option_max (Some n) (blocked_children_max blocked')
+  end.
+
+Definition jump_au_value (real_cs : list ptree) (blocked : list ((list nnf) * nat))
+ (psi : nnf) : option nat :=
+  option_max (real_children_max psi real_cs) (blocked_children_max blocked).
+
+Fixpoint build_jump_au (real_cs : list ptree) (blocked : list ((list nnf) * nat))
+  (Delta : list nnf) : list (nnf * nat) :=
+  match Delta with
+  | [] => []
+  | psi :: Delta' =>
+      if nnf_isau psi then
+        match jump_au_value real_cs blocked psi with
+        | Some n => (psi, n) :: build_jump_au real_cs blocked Delta'
+        | None => build_jump_au real_cs blocked Delta'
+        end
+      else build_jump_au real_cs blocked Delta'
+  end.
+
+文件：proper.v:166-176
+
+Definition t_uev_jump
+  (x : ptree) : list (nnf * nat) :=
+  match x with
+  | tjump cs fs _ =>
+      let parent := fst fs in
+      let blocked := get_blocked_jump parent (temporary_jump_child parent) in
+      build_jump_eu parent cs blocked (unenext (s_G parent))
+      ++
+      build_jump_au cs blocked (unanext (s_G parent))
+  | _ => []
+  end.
+
+6. proper upward and marking
+
+文件：proper.v:185-215
+
+Definition jump_has_large_uev (x : ptree) (cs : list ptree) : Prop :=
+  exists c psi i, In c cs /\ In psi (t_G c) /\ In (psi, i) (t_uev c) /\ i > length (t_H x).
+
+Definition jump_should_mark (x : ptree) (cs : list ptree) : Prop := 
+existsb t_mrk cs = true \/ jump_has_large_uev x cs.
+
+Definition proper_upward (x : ptree) : Prop := match x with
+  | talpha c _ _ => t_uev x = t_uev c /\ t_mrk x = t_mrk c
+  | tbeta1 c _ _ _ => (t_uev x) = (t_uev c)
+  | tbeta2 c _ _ _ => (t_uev x) = (t_uev c)
+  | talt c1 c2 beta_or _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2)) 
+  | talt c1 c2 beta_au _ phi => (t_uev x) = (uev_min (uev_excl phi (t_uev c1)) (t_uev c2))
+  | talt c1 c2 beta_eu _ _ => (t_uev x) = (uev_min (t_uev c1) (t_uev c2))
+  | tjump cs _ _ => (t_mrk x = true <-> jump_should_mark x cs) /\ eqset (t_uev x) (t_uev_jump x)
+  end.
+
+======================================================================
+C. Ancestor Comparability Analysis
+======================================================================
+
+1. 没有找到 ancestor comparability lemma
+
+当前项目中没有活动 lemma 形如：
+
+forall a b z, a <=/ z -> b <=/ z -> a <=/ b \/ b <=/ a.
+
+`desc_dec`、`desc_desceq_child`、`desceq_trans` 和 `desc_lt_tree_size` 都不能推出两个同一节点祖先的可比较性。
+
+状态：NOT VERIFIED。
+
+2. 不能从 tree_size 最大的无限重复 core 自动得到所有后续 core 位于其 subtree
+
+设 xh 是 tree_size 最大的无限重复 core node。若后续 virtual target y 是另一个 core node，已知：
+
+core_node y (l_root Tl)
+
+并且假设 y 在路径中出现，但 y 不一定无限重复。`highest_recurring_core` 只限制无限重复 core node，不能排除 y 是一次性访问的、与 xh 不可比较的 core node。
+
+即使 y 也无限重复，tree_size y <= tree_size xh 也只排除 y 比 xh 更深；它不能排除 y 是 xh 的严格祖先或与 xh 不可比较的另一分支节点。
+
+3. loop_target 的方向不能直接给出目标结论
+
+loop_target x c y rt 给出：
+
+x <=/ y
+
+根据项目约定，这表示 x 是 y 的后代，即 y 是 x 的祖先。
+
+用户要求的是：
+
+y <=/ xh
+
+即 y 是 xh 的后代。
+
+从 x <=/ y 和 xh 的最高 recurring 性质，不能直接推出 y <=/ xh。
+
+4. 何时可以推出 y <=/ xh
+
+如果另有前提：
+
+x <=/ xh
+
+以及 loop_target 给出的：
+
+x <=/ y
+
+这两个关系仍然只说明 x 是 xh 和 y 的共同后代；要得到 y <=/ xh，还需要 ancestor comparability，并排除 xh <=/ y 的相反方向。
+
+更直接、可用的充分条件是：
+
+y <=/ x
+
+和 x <=/ xh。
+
+此时可用：
+
+desceq_trans y x xh
+
+得到 y <=/ xh。
+
+但 loop_target 提供的是 x <=/ y，不是 y <=/ x。
+
+因此，仅用现有 loop_target，目标 y <=/ xh：NOT VERIFIED，通常不能成立。
+
+======================================================================
+D. Virtual Target and Highest Recurring Core Analysis
+======================================================================
+
+1. 由 virtual successor 能得到的已验证事实
+
+若：
+
+virtual_step (x := x) Hx y
+
+则通过 virtual target definitions 和 `virtual_target_opt_sound` 可以得到某个 c：
+
+blocked_candidate x c /\ loop_target x c y (l_root Tl)
+
+进一步得到：
+
+- x <=/ y；
+- y <=/ l_root Tl；
+- core_node y (l_root Tl)；
+- 存在 h，使得 h 在 t_H x 中；
+- `eqset (fst h) (s_G c)`；
+- `eqset (t_G y) (fst h)`；
+- `length (t_H y) = snd h`。
+
+2. 这些事实不足以得到 y <=/ xh
+
+原因有两个：
+
+(a) loop_target 是向上跳：source x 是 target y 的后代；
+(b) highest recurring core 只对“无限重复 core”作最大化，而 virtual target y 不一定无限重复。
+
+所以当前数学命题：
+
+“排除访问更高 core 后，所有 virtual target y 满足 y <=/ xh”
+
+不能由当前定义推出。状态：NOT VERIFIED，且一般情况下不成立。
+
+3. 需要的额外 subtree invariant
+
+如果能证明路径从某个时刻起一直在 xh 的 subtree 内，则可以得到：
+
+forall n, N <= n -> u_node (r n) <=/ xh.
+
+然后对 virtual target y 还需要证明 y 是路径下一节点，或至少：
+
+y = u_node (r (S n)).
+
+这样才能得到 y <=/ xh。
+
+建议的真实类型 statement：
+
+Lemma run_eventually_in_xh_subtree :
+  forall (r : urun) (xh : ptree) (N : nat),
+    valid_run r ->
+    (forall n, N <= n -> u_node (r n) <=/ xh) ->
+    forall n, N <= n -> u_node (r (S n)) <=/ xh.
+
+这只是直接的 consequence，真正缺失的是如何从 highest recurring core 构造前提：
+
+Lemma highest_core_subtree_closed :
+  forall (r : urun) xh N,
+    valid_run r ->
+    ... ->
+    forall n, N <= n -> u_node (r n) <=/ xh.
+
+其中 `...` 不能在当前项目中无依据地填充；至少需要对 virtual jump target 和 ordinary child 分别给出 subtree closure。状态：NOT VERIFIED。
+
+4. 若目标改为 source-relative statement
+
+可以提出更局部、逻辑方向正确的 lemma：
+
+Lemma virtual_target_in_given_subtree :
+  forall (x : ptree) (Hx : x <=/ l_root Tl) (c : doseqt) (y : ptree),
+    blocked_candidate x c ->
+    virtual_target_opt (x := x) Hx c = Some y ->
+    x <=/ y /\
+    y <=/ l_root Tl /\
+    core_node y (l_root Tl).
+
+这基本由 virtual_target_opt_sound 和展开 loop_target 得到；但它仍不包含 y <=/ xh。
+
+======================================================================
+E. Missing Lemma Statements
+======================================================================
+
+1. Ancestor comparability（需要证明，当前不存在）
+
+若 ptree 的展开确实形成无共享节点的 tree，可尝试：
+
+Lemma ancestor_comparable :
+  forall a b z : ptree,
+    a <=/ z ->
+    b <=/ z ->
+    a <=/ b \/ b <=/ a.
+
+但是当前 `tjump` 的 child list 和 virtual targets 可能使结构包含 graph-like loop semantics；该 theorem 不能无条件假设。必须证明 `ptree` inductive representation 的 descendants 对同一 root 具有 tree ancestry property。状态：NOT VERIFIED。
+
+2. Exclude reverse ancestor direction
+
+即使 ancestor_comparable 可用，还需要：
+
+Lemma highest_core_not_strict_ancestor_of_virtual_target :
+  forall (r : urun) xh y,
+    ... ->
+    ~ xh </ y.
+
+该 lemma 的 `...` 至少要说明 y 是某个 recurring core，或者 y 的出现将导致一个 tree_size 更大的无限重复 core。当前没有这样的 implication。状态：NOT VERIFIED。
+
+3. Correct transitivity bridge
+
+如果 proof 能建立 source-relative 关系：
+
+Lemma virtual_source_below_core :
+  forall x y xh,
+    x <=/ xh ->
+    y <=/ x ->
+    y <=/ xh.
+
+则 proof 是：
+
+apply desceq_trans with x; assumption.
+
+但这要求 `y <=/ x`，而现有 loop_target 给出 `x <=/ y`。因此不能把 loop_target 直接代入此 lemma。
+
+4. Virtual target path equality
+
+为了把 subtree invariant 应用于 y，需要：
+
+Lemma virtual_target_is_run_successor :
+  forall (r : urun) n y,
+    psgu (r n) (r (S n)) ->
+    t_isjump (u_node (r n)) ->
+    virtual_step (x := u_node (r n)) (u_in_root (r n)) y ->
+    y = u_node (r (S n)) \/
+    is_child (u_node (r (S n))) (u_node (r n)).
+
+这不一定是所需形式，因为 `psgu` 的 successor 已经是实际选择的一个 y；应直接从 `sgu_jump` destruct 得到实际路径 node。当前没有命名 wrapper。
+
+5. Active history monotonicity
+
+当前缺少活动版：
+
+Lemma history_length_le_desc :
+  forall x z,
+    gproper x ->
+    z <=/ x ->
+    length (t_H x) <= length (t_H z).
+
+注意方向：z <=/ x 表示 z 是 x 的后代，因此 descendant history length 不小于 ancestor history length。
+
+如果只需要严格 descendant：
+
+Lemma history_length_le_child_active :
+  forall x y,
+    proper x ->
+    is_child y x ->
+    length (t_H x) <= length (t_H y).
+
+旧注释中已有同名 `history_length_le_child`，但它不是活动 theorem。
+
+6. Descendant history entry preservation
+
+若需要将 xh 的 level 拿到 y：
+
+Lemma history_entry_preserved_to_descendant_active :
+  forall x z G n,
+    gproper x ->
+    z <=/ x ->
+    In (G,n) (t_H x) ->
+    In (G,n) (t_H z).
+
+此 statement 比 history length lower bound 更直接，但当前没有活动证明。
+
+7. Virtual blocked level bound
+
+如果能证明 y <=/ xh，建议使用：
+
+Lemma virtual_target_history_level_lower_bound :
+  forall (x : ptree) (Hx : x <=/ l_root Tl)
+         (c : doseqt) (y : ptree),
+    virtual_target_opt (x := x) Hx c = Some y ->
+    forall xh,
+      y <=/ xh ->
+      length (t_H xh) <= length (t_H y).
+
+这个 lemma 依赖 active `history_length_le_desc`；目前不存在。
+
+8. Jump AU blocked value relation
+
+为把 blocked history level 传入 parent UEV，建议先证明 list-level lemma：
+
+Lemma blocked_children_max_in :
+  forall blocked G n,
+    In (G,n) blocked ->
+    blocked_children_max blocked = Some n \/
+    exists m, blocked_children_max blocked = Some m /\ n <= m.
+
+更直接、适合 `option_max` 的结论是：
+
+Lemma blocked_children_max_lower_bound :
+  forall blocked G n m,
+    In (G,n) blocked ->
+    blocked_children_max blocked = Some m ->
+    n <= m.
+
+当前没有找到这些 theorem；状态：NOT VERIFIED。
+
+9. jump_au_value lower bound
+
+建议：
+
+Lemma jump_au_value_blocked_lower_bound :
+  forall real_cs blocked psi n,
+    In (psi,n) blocked ->
+    exists m,
+      jump_au_value real_cs blocked psi = Some m /\
+      n <= m.
+
+但请注意：`blocked` 的元素类型是 `(list nnf * nat)`，所以 `In (psi,n) blocked` 类型错误，因为 psi : nnf 而 blocked 的第一项是 list nnf。实际 statement 必须使用：
+
+Lemma jump_au_value_blocked_lower_bound :
+  forall real_cs blocked G n psi m,
+    In (G,n) blocked ->
+    jump_au_value real_cs blocked psi = Some m ->
+    n <= m.
+
+此外，jump_au_value 的 blocked_children_max 与 psi 无关；它会把所有 blocked history levels 的最大值用于每个 AU psi。该设计需要在 proof 中明确处理。
+
+10. build_jump_au membership/value
+
+建议：
+
+Lemma build_jump_au_value_in :
+  forall real_cs blocked Delta psi n,
+    In (psi,n) (build_jump_au real_cs blocked Delta) ->
+    In psi Delta /\
+    nnf_isau psi = true /\
+    jump_au_value real_cs blocked psi = Some n.
+
+该 theorem 当前不存在。它是把 `jump_au_value` 的 blocked max 连接到 `t_uev_jump` 的必要接口。
+
+11. Proper jump UEV membership
+
+建议：
+
+Lemma proper_jump_uev_in :
+  forall cs fs xi psi n,
+    proper (tjump cs fs xi) ->
+    In (psi,n) (t_uev (tjump cs fs xi)) ->
+    In (psi,n) (t_uev_jump (tjump cs fs xi)).
+
+因为 proper_upward 的 jump 分支只给 `eqset (t_uev x) (t_uev_jump x)`，实际证明还需要把 eqset 转成 membership：
+
+eqset_in_iff
+
+当前没有命名 wrapper；状态：NOT VERIFIED。
+
+======================================================================
+F. Potential Blocking Issues
+======================================================================
+
+1. 主要逻辑阻塞：y <=/ xh 不能由当前最高 recurring 定义推出
+
+当前 loop_target 给出 x <=/ y，而目标需要 y <=/ xh。即使 xh 是 tree_size 最大的无限重复 core，也不能排除：
+
+- y 是 xh 的严格祖先；
+- y 是与 xh 不可比较的另一分支 core；
+- y 只被访问有限次，因此不受“无限重复 core 最大性”约束。
+
+因此该结论不是当前代码中“少一个简单 lemma”，而是缺少 subtree-closure / target-selection 前提。状态：真正的逻辑问题或至少需要加强 hypothesis。
+
+2. 可能的反例结构
+
+设 root 有两个 branch A、B；xh 是 A branch 中无限重复的 core，y 是 B branch 中某个 jump loop target。若路径在某个 jump source x 处发生 virtual jump 到 y，而 y 只出现一次，则：
+
+- x <=/ y 可以成立（y 是 x 的祖先）；
+- y 是 core_node；
+- xh 仍可为 tree_size 最大的无限重复 core；
+- 但 y 与 xh 不可比较，因此 y <=/ xh 不成立。
+
+当前定义没有禁止这种配置。
+
+3. history lower bound 的目标方向是正确的，但前提必须是 descendant
+
+如果目标已经是：
+
+y <=/ xh
+
+则所需历史结论应为：
+
+length (t_H xh) <= length (t_H y).
+
+这符合 child history push 的方向；但当前活动代码没有 descendant history monotonicity theorem，只有 seqt.v 的 history-level list facts和注释中的旧 proper lemmas。
+
+4. `subtree_history_level_lower_bound_local4` 当前不可确认
+
+该名称在当前文件文本中没有出现。即使用户侧已完成该 lemma，也需要确认其真实 statement 是否要求：
+
+gproper xh
+y <=/ xh
+
+以及是否直接结论为：
+
+length (t_H xh) <= length (t_H y).
+
+没有源码文本时不能把它当作已验证接口。
+
+5. blocked_children_max 丢失 Gamma/psi 关联
+
+定义：
+
+blocked_children_max blocked
+
+只计算 blocked entries 中 nat level 的最大值，不检查其 Gamma 是否对应当前 AU eventuality psi。`jump_au_value` 对所有 psi 都把这个最大值作为 blocked-side candidate。
+
+这可能是设计意图，也可能过强；它不会阻碍“下界”方向，但会影响 UEV level 的语义精确性。
+
+6. build_jump_au 只扫描 `unanext (s_G parent)`
+
+定义：
+
+build_jump_au cs blocked (unanext (s_G parent))
+
+只对已存在的 AX formulas 的 underlying phi 扫描 `nnf_isau`。必须有 theorem 证明 AU eventuality 的对应 next obligation 已经进入 `unanext`，否则 parent jump UEV 中不会产生该 key。
+
+7. proper_upward 的 jump branch 不给出 blocked entry provenance
+
+它只给：
+
+eqset (t_uev x) (t_uev_jump x)
+
+要追踪具体 blocked history level，需要展开 `t_uev_jump`、`build_jump_au`、`jump_au_value` 并建立上面列出的 wrapper lemmas。
+
+8. active 与注释代码的 ltree/loop_target 版本必须保持一致
+
+proper.v:1252-1315 有旧 loop_target/looper/ltree 定义，但整个区域在注释块中；活动版本是 proper.v:1368-1393。证明时不能混用旧的：
+
+loop_target x y rt
+
+和活动的：
+
+loop_target x c y rt
+
+后者多了 blocked candidate c，并且包含 history witness h。
+
+9. 最小可靠证明路线
+
+当前最稳妥的路线不是直接证明所有 virtual target 都满足 y <=/ xh，而是先证明一个更强的路径不变式：
+
+forall n >= N, u_node (r n) <=/ xh.
+
+然后从 `psgu` 的实际 successor relation 逐步保持该 invariant。对 virtual successor，必须增加一个 loop resolver invariant，要求 l_looper 对位于 xh subtree 的 source 返回的 target 仍位于 xh subtree：
+
+Lemma looper_subtree_closed :
+  forall xh x c y,
+    x <=/ xh ->
+    blocked_candidate x c ->
+    loop_target x c y (l_root Tl) ->
+    y <=/ xh.
+
+该 lemma 不是当前定义的 consequence；它必须作为 ltree/looper 的额外假设、构造定理，或由 tableau construction 证明。状态：NOT VERIFIED。
+
+最终结论：
+
+- 已有 virtual_target_opt_sound 可提供完整 loop_target witness；
+- 已有 tree_size descendant decrease 可证明严格 descendant 不可能同 node；
+- 没有 ancestor comparability theorem；
+- 注释中的 history monotonicity lemmas 不能使用；
+- `y <=/ xh` 不是由 highest recurring core 最大性自动得到的；
+- 需要 subtree closure of looper，或更强的最高 core 定义/路径 invariant；
+- 只有在获得 `y <=/ xh` 后，才能安全使用所需的 history lower bound：
+
+length (t_H xh) <= length (t_H y).

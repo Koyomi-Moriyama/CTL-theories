@@ -1,0 +1,80 @@
+AU/EU proof changes
+日期：2026-12-03
+分支：feature/ctl-fulfilment
+比较基线：本次任务开始时的工作区，保留用户此前未提交的 unravel.v 研究成果。
+
+修改的源码
+
+1. unravel.v
+- 新增 95 个声明（定义、策略及已完成的引理/定理），位置见 progress 报告。
+- 证明有限 tableau 无限路径 recurrence、最终重复节点尾段、jump/core recurrence。
+- 从实际 trail 计数推出 talt 的无限双分支 fairness。
+- 共用 AU/EU 的三阶段 until_pending obligation 与 alpha/beta persistence。
+- 由 regular.nodup_H 证明 blocker witness 唯一及 virtual target level 对齐。
+- 补齐 lookup/min/exclusion、真实 child max、blocked max 与 jump UEV 传播。
+- 采用带 Gamma predicate 的 minimum_history_recurring_core；不使用错误的
+  virtual-target 子树封闭假设，且不要求 history_levels_ok 作为新增前提。
+- 完成 au_recurring_uev_lower_bound 和 au_fulfilment（Qed）。
+- 实现 eu_candidate / eu_target / eu_choose / eu_run，验证合法 successor、
+  futr_list 枚举对应及 jump_succ_value 的精确分支等式。
+- 完成 EU persistence、eu_recurring_uev_lower_bound、
+  eu_selected_fulfilment 和存在 witness run 的 eu_fulfilment（Qed）。
+- 新增 state_step 有限展开/jump 压缩接口及 total/core 证明，供后续模型构造使用。
+
+关键修正
+
+AU 对所有 valid_run；EU 只先对已实现的 eu_selected 策略证明，最终由 eu_run
+给出存在路径，未把 EU 错写成对所有 EX 选择成立。
+uev_excl 并非无条件保留 key；两个全局归纳均在需要时证明 key <> principal。
+AU 的 virtual lower bound 经真实 blocker witness 对齐得到。
+EU 使用指定 successor 的值，不套用 AU 的 max argument。
+最小 history 的候选要求 Gamma 包含该 eventuality，确保最终能应用
+jump_real_child_uev_bound 的 Gamma 前提；该要求由 run 的 jump 后继实际推出。
+原跳转公式 xi 与追踪的 eventuality theta 分开传参。
+
+清理
+
+删除 1,093 行旧注释内容：旧 psgu、旧 blocked_candidate_dec attempts、
+旧 jump_next_nodes_spec，以及大段已失效的 unt/next/tloop/unravel 证明。
+其中注释中的两个 Admitted 一并去除；没有把未完成证明移入注释。
+原有活动声明全部保留，未删除其他研究成果。
+只保留一套参数化的 minimum-history 选择证明；去掉本次实现过程中的重复版本。
+将原有 uev_lookup_sound / uev_min_source / uev_excl_no_key /
+jump_real_child_uev_bound 移到 UEV 章节。
+按实际定义依赖分节：配置、blocking/virtual、后继关系、有限生成、无限 runs、
+recurrence/fairness、Gamma、history/UEV、AU、EU、state_step 连接接口。
+最终源码无 local1/local2 等临时引理名，无 Show 等调试命令。
+
+2. utils.v:17
+将已移除的 Arith_prebase.le_n_0_eq_stt 改为 lia 推出 s=0。
+induction_from_rank 的 statement 和语义不变。
+
+3. semantics.v:282 与 semantics.v:309
+将已移除的 Arith_prebase.lt_S_n_stt 改为 lia。
+没有修改 CTL force、Kripke 定义或语义定理的 statement。
+
+未修改
+
+proper.v、ptree.v、seqt.v、nnf.v，以及其余源码保持任务开始时的内容。
+没有修改 regular、proper、ltree、l_looper、D_rule 或 UEV 算法定义。
+五份原有研究 TXT 保留原样。
+未提交、推送、合并或更改 Git 分支历史。
+
+验证
+
+最终工作区 unravel.v 编译成功；独立目录中全部依赖重编后 unravel 目标成功。
+rocqchk -R . LTLTab LTLTab.unravel exit 0。
+AU/EU 均只依赖现有 Classical_Prop.classic；无新增未证明假设。
+git diff --check 通过。
+全项目 make exit 2 的既存下游错误详见 progress 报告，未声称全项目通过。
+
+交付
+
+unravel.v
+au_eu_proof_progress.txt
+au_eu_proof_changes.txt
+
+本次最终源码 SHA-256
+unravel.v: 937553b4218d90dcb2f68e570ae0a30359cad9a0e5522cb53f1d40cab8b27bc0
+utils.v: 12ab7724426db4e08e3f5c55f1e0329379d4598c16df2f7627e072b65bb82fdd
+semantics.v: 85ca342ecfd39fa800324827cc4d2f8397d937713e0b5a2269e04cb84cc36967

@@ -103,13 +103,15 @@ Definition t_isjump (t : ptree) : Prop :=
   | _         => False
   end.
 
+(** Temporal Jump expands all next obligations simultaneously. Its stored
+    formula is retained as metadata, not as a required Gamma principal. *)
 Definition t_prinform (t : ptree) : option nnf :=
   match t with
   | talpha _ _ phi => Some phi
   | tbeta1 _ _ _ phi => Some phi
   | tbeta2 _ _ _ phi => Some phi
   | talt _ _ _ _ phi => Some phi  
-  | tjump _ _ phi       => Some phi
+  | tjump _ _ _         => None
   end.
 
 

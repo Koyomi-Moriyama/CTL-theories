@@ -113,3 +113,39 @@ Proof.
       * apply IHG; try assumption.
         intros xi Hxi. apply H. now right.
 Qed.
+
+(** The legacy fml_satable quantifies over arbitrary, possibly deadlocked
+    frames. Use this explicit complete-frame interface when connecting NNF
+    tableaux; neither existing force relation is changed. *)
+Definition complete_fml_satable (G : list fml) : Prop :=
+  exists M w, kripke_complete M /\ fml_sat M w G.
+
+Lemma complete_fml_satable_nnf_iff : forall G,
+  complete_fml_satable G <-> satable (map to_nnf G).
+Proof.
+  intro G. split; intros [M [w [HM HG]]]; exists M,w; split; [exact HM| |exact HM|].
+  - now apply sat_fml_nnf_iff.
+  - now apply sat_fml_nnf_iff.
+Qed.
+
+(** A concrete regression for the frame mismatch: AX False is true at a
+    dead end, but cannot hold in a complete Kripke frame. *)
+Definition dead_end_kripke : kripke :=
+  {| world := unit; kseq := fun _ _ => False; val := fun _ _ => False |}.
+
+Definition dead_end_formula : fml :=
+  anextf (andf (varf "") (negf (varf ""))).
+
+Lemma legacy_fml_satable_dead_end : fml_satable [dead_end_formula].
+Proof.
+  exists dead_end_kripke, tt. intros phi [<-|H]; [|contradiction].
+  intros v H. contradiction.
+Qed.
+
+Lemma dead_end_formula_has_no_complete_model :
+  ~ satable (map to_nnf [dead_end_formula]).
+Proof.
+  intros [M [w [HM HG]]]. destruct (seriality HM w) as [v Hv].
+  pose proof (HG _ (or_introl eq_refl)) as Hnext.
+  destruct (Hnext v Hv) as [Hp Hnp]. exact (Hnp Hp).
+Qed.
