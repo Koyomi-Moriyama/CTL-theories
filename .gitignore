@@ -13,3 +13,7 @@
 /tableau.v
 /traverse.v
 /hintikka.v
+
+# Benchmark build products (reports remain versionable)
+/benchmark_results/*/build/
+__pycache__/
