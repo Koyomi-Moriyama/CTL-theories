@@ -32,9 +32,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def inventory(directory):
+def inventory(directory, selected=None):
     records, groups, texts, archives = [], {}, {}, {}
     for archive in sorted(directory.glob('*.tgz')):
+        if selected is not None and archive.name not in selected:
+            continue
         archives[archive.name] = digest(archive.read_bytes())
         with tarfile.open(archive) as tar:
             members = []

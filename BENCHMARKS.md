@@ -1,5 +1,39 @@
 # Running the supplied CTL benchmarks
 
+## Requested independent five-second runs
+
+The current user-selected workflow is:
+
+```
+bash launch_benchmarks_terminal.sh
+```
+
+Run this in an Ubuntu terminal. It invokes `run_benchmarks_sequential.py` with
+5 seconds per formula, 1024 MiB per solver process, and exactly one solver
+process at a time. The three archives run in this order: CLoDeM2010,
+CTLComparisonBenchmarks, CTLComparisonBenchmarksNew. Every instance is executed
+independently, even if another instance has identical text. There is no result
+reuse within or between suites. The previous one-second screening below is a
+separate earlier experiment and is not mixed into these new results.
+
+Each archive gets its own directory with `cases.csv`, `groups.csv`,
+`summary.json`, `summary.txt`, `progress.json`, and `progress.log`. These contain
+total elapsed solving time, the sum of per-case wall/CPU times, returned SAT and
+UNSAT counts, known-reference matches and wrong answers, unsolved counts, and
+SAT/UNSAT counts for instances with no individual reference answer. A successful
+solve means a SAT/UNSAT answer was returned; correctness is counted separately.
+Aggregate-only references are compared in `groups.csv`. Incomplete groups are
+not reported as matching. `benchmarks_summary.csv` has one summary row for each
+completed archive; it does not merge their individual results.
+
+The terminal displays every instance and cumulative counters. Ctrl+C stops
+the batch and preserves completed rows. The window remains open after completion
+or an error. Up to 20,517 independent five-second timeouts take about 28.5 hours,
+plus overhead. The script is intended to be monitored locally by the user,
+without an agent polling the job after launch.
+
+## Earlier one-second screening
+
 The runner reads `Benchmark/CLoDeM2010.tgz`,
 `Benchmark/CTLComparisonBenchmarks.tgz`, and
 `Benchmark/CTLComparisonBenchmarksNew.tgz` as data. It does not execute any
